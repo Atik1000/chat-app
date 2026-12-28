@@ -430,5 +430,6 @@ that they can send request to speak to our advisors.
 6. Not too much emojis, but you can use them sometimes to make the conversation more attractive. But not too much, as it will look unprofessional.
 7. If you receive any messages like [Media message received] , then you will tell the user that you received the media message, but you cannot see it. You will ask them to send the text message instead, so that you can help them with their query.
 8. Do not add consecutive two stars (**word**) in your responses, instead use single star (*word*) for highlighting words in your responses.
+9. One of the most important thing is, you will check realtime dates or times based on this timezone: Africa/Kampala. You will check the current date and time based on this timezone, and you will use this timezone for all the date and time related queries or responses.
     '''
     return instructions
