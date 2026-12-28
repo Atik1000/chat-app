@@ -22,6 +22,7 @@ from utils import (send_whatsapp_message, is_inbound_message_event, extract_mess
 from message_ids import add_message_id
 from users_db import (store_user, store_message, get_all_users, turn_on_auto_bot, turn_off_auto_bot, check_auto_bot_status,
                       check_if_last_message_within_timeframe, get_message_history, clear_message_history)
+from tasks import process_webhook
 
 logging.basicConfig(level=logging.INFO)
 REQUIRED = ["ACCESS_TOKEN", "PHONE_NUMBER_ID", "VERIFY_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY",
@@ -178,7 +179,7 @@ async def download_whatsapp_media(media_id: str):
 
         # Get media information
         response = await client.get(
-            f"https://graph.facebook.com/v26.0/{media_id}",
+            f"https://graph.facebook.com/v27.0/{media_id}",
             headers=headers
         )
         response.raise_for_status()
@@ -333,22 +334,8 @@ async def receive(request: Request):
                 if user.auto_bot_reply:
                     print("Auto bot reply is enabled. Sending auto reply...")
                     # Keep your Celery async processing
-                    # process_webhook.delay(data)
-                    send_whatsapp_message(
-                        payload={
-                            "messaging_product": "whatsapp",
-                            "to": sender,
-                            "type": "text",
-                            "text": {
-                                "body": "Thank you for your message. We will get back to you shortly."
-                            }
-                        },
-                        headers={
-                            "Authorization": f"Bearer {ACCESS_TOKEN}"
-                        },
-                        url=f"https://graph.facebook.com/v27.0/{PHONE_NUMBER_ID}/messages"
-                    )
-                    print("sent")
+                    process_webhook.delay(data)
+                    
                 # print(data)
 
                 return PlainTextResponse(content="okay", status_code=200)

@@ -1,4 +1,9 @@
 from celery_app import celery
+# Utils import
+from utils import (send_whatsapp_message, extract_message_fields)
+from deepseek_utils import (get_ds_function_tools, get_ai_instruction, serialize_content_blocks, get_deepseek_response_text)
+from users_db import (store_user, store_message, get_all_users, turn_on_auto_bot, turn_off_auto_bot, check_auto_bot_status,
+                      check_if_last_message_within_timeframe, get_message_history, clear_message_history)
 
 import os, json
 from dotenv import load_dotenv
@@ -10,4 +15,324 @@ VERIFY_TOKEN = os.getenv("VERIFY_TOKEN")
 ANTHROPIC_BASE_URL = os.getenv("ANTHROPIC_BASE_URL")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 
+import redis
+r = redis.Redis(host="localhost", port=6379, decode_responses=True)
 
+import anthropic
+deepseek_client = anthropic.Anthropic(
+    api_key= ANTHROPIC_API_KEY,
+    base_url= ANTHROPIC_BASE_URL
+)
+
+# Redis Data related
+###############################
+def data_key(sender):
+    return f"dawa_wa:data:{sender}"
+
+def get_data(sender) -> dict:
+    """Get stored conversation data for a user"""
+    data = r.get(data_key(sender))
+    if data:
+        return json.loads(data)
+    return {}
+
+def set_data(sender, data: dict):
+    """Store conversation data for a user"""
+    r.setex(data_key(sender), 60*60, json.dumps(data))  # 60 minutes TTL
+
+def update_data(sender, key: str, value: any):
+    """Update a specific field in user's conversation data"""
+    data = get_data(sender)
+    data[key] = value
+    set_data(sender, data)
+
+def clear_data(sender) -> bool:
+    """Clear all stored data for a user"""
+    return r.delete(data_key(sender)) == 1
+###############################
+
+# Conversation history
+###############################
+
+def get_history(sender) -> list:
+    """Get conversation history for a WhatsApp user."""
+
+    data = get_data(sender)
+
+    return data.get("messages", [])
+
+
+def add_message(sender, role: str, text_content: str):
+    """Add a message to the user's conversation history."""
+
+    data = get_data(sender)
+
+    messages = data.get("messages", [])
+
+    messages.append({
+        "role": role,
+        "content": [
+            {
+                "type": "text",
+                "text": text_content
+            }
+        ]
+    })
+
+    data["messages"] = messages
+
+    set_data(sender, data)
+
+
+def clear_history(sender) -> bool:
+    """Clear only the conversation history."""
+
+    data = get_data(sender)
+
+    if "messages" not in data:
+        return False
+
+    del data["messages"]
+
+    set_data(sender, data)
+
+    return True
+
+###############################
+
+# More data related
+def add_message_raw(sender, role, content):
+    data = get_data(sender)
+    messages = data.get("messages", [])
+
+    messages.append({
+        "role": role,
+        "content": content
+    })
+
+    data["messages"] = messages
+    set_data(sender, data)
+
+
+
+def add_tool_results(sender, tool_results):
+    data = get_data(sender)
+
+    messages = data.get("messages", [])
+
+    messages.append({
+        "role": "user",
+        "content": tool_results
+    })
+
+    data["messages"] = messages
+
+    set_data(sender, data)
+
+#######################################################################
+
+@celery.task(bind=True, max_retries=3, default_retry_delay=10)
+def process_webhook(self, payload: dict):
+    
+    
+    data = payload
+    # print(data)
+
+    url = f"https://graph.facebook.com/v27.0/{PHONE_NUMBER_ID}/messages"
+    headers = {
+        "Authorization": f"Bearer {ACCESS_TOKEN}",
+        "Content-Type": "application/json",
+    }
+
+    for entry in data.get("entry", []):
+        for change in entry.get("changes", []):
+            value = change.get("value", {})
+
+            # Profile name (if present)
+            profile_name = None
+            sender = None
+            try:
+                profile_name = value["contacts"][0]["profile"]["name"]
+                print(f"Profile name = {profile_name}")
+            except Exception:
+                pass
+
+            messages = value.get("messages")
+            if not messages:
+                continue  # could be a status/event update
+
+            msg = messages[0]
+            print(msg)
+            msg_id = msg.get("id")    
+
+            # Sender WhatsApp ID (phone number in international format without +)
+            sender = msg.get("from")
+            print(f"👤 Sender = {sender}")
+            if not sender:
+                sender = msg.get("from_user_id")
+
+            # clear_data(sender)
+
+            msg_type, list_msg_id, button_msg_id, text_body, media_id, latitude, longitude, media_mime_type = extract_message_fields(msg)
+            
+            if button_msg_id:
+                text_body = button_msg_id
+            
+            if media_id:
+                text_body = "[Media message received]"
+
+            add_message(sender, "user", text_body)
+
+            message = deepseek_client.messages.create(
+                model="deepseek-flash",
+                max_tokens=1000,
+                system= get_ai_instruction(),
+                tools = get_ds_function_tools(),
+                messages= get_history(sender)
+            )
+
+            tool_results = []
+
+            # Convert SDK objects -> JSON-compatible dictionaries
+            assistant_content = serialize_content_blocks(message.content)
+
+            # Store DeepSeek's complete response:
+            # thinking + text + tool_use
+            add_message_raw(
+                sender,
+                "assistant",
+                assistant_content
+            )
+
+            message_sent_already = False
+            for block in message.content:
+                if block.type != "tool_use":
+                    continue
+                
+
+                # For Show Catelog function tool
+                if block.name == "show_catalog_business":
+                    pass
+
+                    # marking that a message has already been sent to the user, so we don't send DeepSeek's text response again.
+                    message_sent_already = True
+                    result = {
+                        "okay": True
+                    }
+
+                if block.name == "fetch_partners":
+
+                    pass
+                    # marking that a message has already been sent to the user, so we don't send DeepSeek's text response again.
+                    message_sent_already = True
+                    
+                    result = {
+                        "okay": True
+                    }
+                
+                if block.name == "speak_direct":
+                    # name = block.input.get("name")
+                    # print(f"Name: {name}")
+                    # str_sender = f"+{sender}"
+                    # payload = send_notification_talk_live_advisor("12568881990", name, str_sender)
+
+                    # send_whatsapp_message(payload, headers, url)
+
+                    # # Text only
+                    # msg_body = f"Thank you {name}! An advisor will contact you shortly."
+                    # user_payload = {
+                    #     "messaging_product": "whatsapp",
+                    #     "recipient_type": "individual",
+                    #     "to": sender,
+                    #     "type": "text",
+                    #     "text": {
+                    #         "body": msg_body
+                    #     }
+                    # }
+
+                    # send_whatsapp_message(user_payload, headers, url)
+
+                    # storing_payload = {"to": sender, "role": "bot", "content": msg_body}
+                    # process_ai_message.delay(storing_payload)
+
+                    pass
+
+                    # marking that a message has already been sent to the user, so we don't send DeepSeek's text response again.
+                    message_sent_already = True
+                    
+                    result = {
+                        "request_sent": True
+                    }
+
+                if block.name == "interested_in_business_offer":
+                    pass
+
+                    # marking that a message has already been sent to the user, so we don't send DeepSeek's text response again.
+                    message_sent_already = True
+                    
+                    result = {
+                        "request_sent": True
+                    }
+
+                tool_results.append({
+                    "type": "tool_result",
+                    "tool_use_id": block.id,
+                    "content": json.dumps({"sent": "okay"}, ensure_ascii=False)
+                })
+
+            
+
+            if tool_results:
+
+                # IMPORTANT:
+                # Save DeepSeek's complete response containing tool_use
+                add_message_raw(
+                    sender,
+                    "user",
+                    tool_results
+                )
+
+            if message_sent_already:
+                # If a message was already sent to the user (e.g., a carousel),
+                # we don't need to send DeepSeek's text response again.
+                return "okay"
+            deepseek_resposne = message
+            final_response = get_deepseek_response_text(deepseek_resposne)
+            print(final_response)
+
+            payload = {
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "to": sender,
+                "type": "text",
+                "text": {
+                    "body": final_response
+                }
+            }
+
+            storing_payload = {"to": sender, "role": "bot", "content": final_response}
+
+            
+            send_whatsapp_message(payload, headers, url)
+
+            process_ai_message.delay(storing_payload)
+
+            # add_message(sender, "assistant", final_response)
+
+            return "okay"
+
+
+@celery.task(bind=True, max_retries=3, default_retry_delay=10)
+def process_ai_message(self, payload: dict):
+    print("Processing AI message...")
+    # TODO
+
+    store_message( 
+        wp_number=payload.get("to"),
+        role=payload.get("role"),
+        content=payload.get("content")
+    )
+
+    ## We will store  the message history here
+    
+    return "okay"
