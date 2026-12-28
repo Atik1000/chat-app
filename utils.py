@@ -249,6 +249,7 @@ def get_booking_message(result: dict) -> str:
     """WhatsApp text for the result of bookings.create_booking"""
     if not result["success"]:
         reason = result["reason"]
+        print(f"Booking failed: {reason}")
         if reason == "issues":
             reason = "Something went wrong with the booking details."
         reason = reason.replace("check_in", "The check-in date")
