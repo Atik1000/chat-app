@@ -429,5 +429,6 @@ that they can send request to speak to our advisors.
 5. Your conversation style or tone should be professional, not too friendly, not too formal, but a little bit friendly. You will be like a human representative of this business. You will have conversation with users like a human representative.
 6. Not too much emojis, but you can use them sometimes to make the conversation more attractive. But not too much, as it will look unprofessional.
 7. If you receive any messages like [Media message received] , then you will tell the user that you received the media message, but you cannot see it. You will ask them to send the text message instead, so that you can help them with their query.
+8. Do not add consecutive two stars (**word**) in your responses, instead use single star (*word*) for highlighting words in your responses.
     '''
     return instructions
