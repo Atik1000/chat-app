@@ -245,3 +245,31 @@ def extract_message_fields(msg: dict):
     )
 
 
+def get_booking_message(result: dict) -> str:
+    """WhatsApp text for the result of bookings.create_booking"""
+    if not result["success"]:
+        reason = result["reason"]
+        if reason == "issues":
+            reason = "Something went wrong with the booking details."
+        reason = reason.replace("check_in", "The check-in date")
+        return (
+            f"Sorry, we could not complete your booking. {reason}\n\n"
+            "Please check your details and try again, or ask to speak with our team."
+        )
+
+    booking = result["booking_data"]
+    lines = [
+        "Your booking at Dawa Village is confirmed! ✅",
+        "",
+        f"*Booking ID:* {booking['id']}",
+        f"*Name:* {booking['guest_name']}",
+        f"*Contact:* {booking['contact_number']}",
+        f"*Check-in:* {booking['check_in']}",
+        f"*Check-out:* {booking['check_out']}",
+        f"*Guests:* {booking['adults']} adult(s), {booking['children']} child(ren)",
+        f"*Room(s):* {', '.join(booking['room_names'])}",
+    ]
+    if booking["total_price"] is not None:
+        lines.append(f"*Total price:* {booking['total_price']}")
+    lines += ["", "Please keep your booking ID. You will need it to view, change or cancel your booking."]
+    return "\n".join(lines)

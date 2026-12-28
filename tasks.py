@@ -1,6 +1,7 @@
 from celery_app import celery
 # Utils import
-from utils import (send_whatsapp_message, extract_message_fields)
+from utils import (send_whatsapp_message, extract_message_fields, get_booking_message)
+from bookings import create_booking
 from deepseek_utils import (get_ds_function_tools, get_ai_instruction, serialize_content_blocks, get_deepseek_response_text)
 from users_db import (store_user, store_message, get_all_users, turn_on_auto_bot, turn_off_auto_bot, check_auto_bot_status,
                       check_if_last_message_within_timeframe, get_message_history, clear_message_history)
@@ -208,17 +209,53 @@ def process_webhook(self, payload: dict):
             for block in message.content:
                 if block.type != "tool_use":
                     continue
-                
 
-                # For Show Catelog function tool
-                if block.name == "show_catalog_business":
-                    pass
+                result = {"sent": "okay"}
 
+                # For create_booking function tool
+                if block.name == "create_booking":
+                    try:
+                        result = create_booking(
+                            booked_by_user_id=store_user(profile_name, sender).id,
+                            guest_name=block.input.get("name"),
+                            contact_number=block.input.get("contact_number") or sender,
+                            check_in=block.input.get("check_in"),
+                            check_out=block.input.get("check_out"),
+                            adults=block.input.get("adults"),
+                            children=block.input.get("children"),
+                            room_names=block.input.get("room_names"),
+                            special_requests=block.input.get("special_requests"),
+                            dining_preferences=block.input.get("dining_preferences"),
+                            allergies=block.input.get("allergies"),
+                        )
+                    except Exception as e:
+                        print(f"create_booking failed: {e!r}")
+                        result = {"success": False, "reason": "issues"}
+
+                    msg_body = get_booking_message(result)
+                    user_payload = {
+                        "messaging_product": "whatsapp",
+                        "recipient_type": "individual",
+                        "to": sender,
+                        "type": "text",
+                        "text": {
+                            "body": msg_body
+                        }
+                    }
+
+                    send_whatsapp_message(user_payload, headers, url)
+
+                    # A failed send must not stop the tool result below from being saved: DeepSeek rejects a history without it
+                    try:
+                        send_whatsapp_message(user_payload, headers, url)
+                        process_ai_message.delay({"to": sender, "role": "bot", "content": msg_body})
+                    except Exception as e:
+                        print(f"Sending the booking message failed: {e!r}")
+
+                    storing_payload = {"to": sender, "role": "bot", "content": msg_body}
+                    process_ai_message.delay(storing_payload)
                     # marking that a message has already been sent to the user, so we don't send DeepSeek's text response again.
                     message_sent_already = True
-                    result = {
-                        "okay": True
-                    }
 
                 if block.name == "fetch_partners":
 
@@ -277,7 +314,7 @@ def process_webhook(self, payload: dict):
                 tool_results.append({
                     "type": "tool_result",
                     "tool_use_id": block.id,
-                    "content": json.dumps({"sent": "okay"}, ensure_ascii=False)
+                    "content": json.dumps(result, ensure_ascii=False)
                 })
 
             

@@ -13,50 +13,95 @@ def get_deepseek_response_text(message) -> str:
 def get_ds_function_tools():
     tools = [
         {
-            "name": "show_catalog_business",
+            "name": "create_booking",
             "description": (
-                "Use this tool ONLY when the user wants to see, browse, "
-                "explore, or get information about businesses that MK Timothy "
-                "and Company offers. When the user selects a business category, "
-                "you MUST provide the selected category as the 'topic' parameter. "
-                "The topic must be exactly one of the allowed values. "
-                "Do NOT use this tool for strategic partners or speaking to an advisor."
+                "Create a confirmed room booking at Dawa Village. "
+                "Call this tool ONLY after you have shown the user a full summary "
+                "of the booking and the user has clearly confirmed it. "
+                "If any required information is missing, DO NOT call this tool; "
+                "ask the user for it first. Never guess or make up a value. "
+                "Do NOT use this tool to check availability or to change or "
+                "cancel an existing booking."
             ),
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "topic": {
+                    "name": {
                         "type": "string",
-                        "enum": [
-                            "Infrastructure",
-                            "Energy & Natural",
-                            "Real Estate",
-                            "ICT & Innovation",
-                            "Manufacturing",
-                            "Health Care",
-                            "Businesses for Sale",
-                            "Tourism & Hospitality",
-                            "Investment Projects"
-                        ],
+                        "description": "The name of the guest the booking is for."
+                    },
+                    "contact_number": {
+                        "type": "string",
                         "description": (
-                            "The business category selected by the user. "
-                            "Must be exactly one of the allowed topic values."
+                            "The guest's contact number. Leave this out if the user "
+                            "wants to use their current WhatsApp number."
                         )
+                    },
+                    "check_in": {
+                        "type": "string",
+                        "description": "Check-in date in YYYY-MM-DD format. Cannot be in the past."
+                    },
+                    "check_out": {
+                        "type": "string",
+                        "description": "Check-out date in YYYY-MM-DD format. Must be after check_in."
+                    },
+                    "adults": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Number of adults staying."
+                    },
+                    "children": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Number of children staying. Use 0 if there are none."
+                    },
+                    "room_names": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": [
+                                "Lavender",
+                                "Mint",
+                                "Rosemary",
+                                "Aloe",
+                                "Ginger",
+                                "Lemongrass"
+                            ]
+                        },
+                        "minItems": 1,
+                        "description": "The room or rooms the user wants to book."
+                    },
+                    "special_requests": {
+                        "type": "string",
+                        "description": "Special requests for the stay. Leave out if there are none."
+                    },
+                    "dining_preferences": {
+                        "type": "string",
+                        "description": "Dining preferences. Leave out if there are none."
+                    },
+                    "allergies": {
+                        "type": "string",
+                        "description": "Allergies or dietary restrictions. Leave out if there are none."
                     }
                 },
-                "required": ["topic"]
+                "required": [
+                    "name",
+                    "check_in",
+                    "check_out",
+                    "adults",
+                    "children",
+                    "room_names"
+                ]
             }
         },
 
         {
-            "name": "fetch_partners",
+            "name": "show_available_rooms",
             "description": (
-                "Use this tool ONLY when the user wants to see, browse, or get "
-                "information about MK Timothy and Company's strategic partners. "
-                "Examples include 'show me your strategic partners', "
-                "'who are your partners', or 'I want to see your partners'. "
-                "Do NOT use this tool for businesses, investment sectors, "
-                "or speaking to an advisor."
+                "Show the user the available rooms and their prices. "
+                "Use this tool when the user asks which rooms are available or "
+                "what they cost, and before asking the user which room they want "
+                "to book. Do NOT use this tool to create a booking."
             ),
             "input_schema": {
                 "type": "object",
@@ -66,52 +111,160 @@ def get_ds_function_tools():
         },
 
         {
-            "name": "speak_direct",
+            "name": "transfer_to_human",
             "description": (
-                "Use this tool when the user wants to speak directly with an "
-                "advisor or wants an advisor to contact them. The user must "
-                "provide their name before this tool is called. Extract the "
-                "user's name and provide it as the 'name' parameter. "
-                "If the user wants to speak with an advisor but has not provided "
-                "their name, DO NOT call this tool; ask the user for their name first."
+                "Transfer the conversation to a human representative of Dawa Village. "
+                "Use this tool when the user asks to speak with a human, an advisor "
+                "or a representative, or wants someone to contact them. "
+                "Do NOT use this tool for questions you can answer yourself."
             ),
             "input_schema": {
                 "type": "object",
-                "properties": {
-                    "name": {
-                        "type": "string",
-                        "description": "The user's name."
-                    }
-                },
-                "required": ["name"]
+                "properties": {},
+                "required": []
             }
         },
+
         {
-            "name": "interested_in_business_offer",
+            "name": "show_booking_info",
             "description": (
-                "when a user expresses interest in a business offer, especially a message like pp_interest_id, use this tool to notify the team."
-                "an example is pp_interest_20. "
-                "The user must provide their name before this tool is called. Extract the "
-                "user's name and provide it as the 'name' parameter. "
-                "If the user sends a messaage like pp_interest_id but has not provided "
-                "their name, DO NOT call this tool; ask the user for their name first."
+                "Show the user the details of an existing booking. "
+                "Use this tool when the user wants to see their booking, and "
+                "before updating a booking so the user can see its current details. "
+                "If the user has not provided their booking ID, DO NOT call this "
+                "tool; ask the user for it first. Never guess or make up a booking ID."
             ),
             "input_schema": {
                 "type": "object",
                 "properties": {
-                    "business_id": {
+                    "booking_id": {
                         "type": "string",
-                        "description": "The ID of the business offer. split the message by 'pp_interest_' and extract the last part as the business_id."
-                    },
-                    "name": {
-                        "type": "string",
-                        "description": "The user's name."
+                        "description": (
+                            "The booking ID the user received when they booked: "
+                            "8 letters and digits, for example 9F2C41AB."
+                        )
                     }
                 },
-                "required": ["business_id", "name"]
+                "required": ["booking_id"]
             }
         },
-        
+
+        {
+            "name": "cancel_booking",
+            "description": (
+                "Cancel an existing booking. This cannot be undone. "
+                "Call this tool ONLY after the user has provided their booking ID "
+                "and has clearly confirmed that they want to cancel that booking. "
+                "Never guess or make up a booking ID. "
+                "Do NOT use this tool to change a booking."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "booking_id": {
+                        "type": "string",
+                        "description": "The ID of the booking to cancel, for example 9F2C41AB."
+                    }
+                },
+                "required": ["booking_id"]
+            }
+        },
+
+        {
+            "name": "update_booking",
+            "description": (
+                "Change one or more details of an existing booking. "
+                "Call this tool ONLY after the user has provided their booking ID, "
+                "told you what to change and confirmed the new details. "
+                "Send only the fields that change and leave out all the others. "
+                "Never guess or make up a value. "
+                "Do NOT use this tool to cancel a booking."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "booking_id": {
+                        "type": "string",
+                        "description": "The ID of the booking to update, for example 9F2C41AB."
+                    },
+                    "guest_name": {
+                        "type": "string",
+                        "description": "The new guest name."
+                    },
+                    "contact_number": {
+                        "type": "string",
+                        "description": "The new contact number."
+                    },
+                    "check_in": {
+                        "type": "string",
+                        "description": "The new check-in date in YYYY-MM-DD format. Cannot be in the past."
+                    },
+                    "check_out": {
+                        "type": "string",
+                        "description": "The new check-out date in YYYY-MM-DD format. Must be after check-in."
+                    },
+                    "adults": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "The new number of adults."
+                    },
+                    "children": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "The new number of children."
+                    },
+                    "room_names": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": [
+                                "Lavender",
+                                "Mint",
+                                "Rosemary",
+                                "Aloe",
+                                "Ginger",
+                                "Lemongrass"
+                            ]
+                        },
+                        "minItems": 1,
+                        "description": (
+                            "The full list of rooms after the change, including rooms "
+                            "the user is keeping. This replaces the current rooms."
+                        )
+                    },
+                    "special_requests": {
+                        "type": "string",
+                        "description": "The new special requests. This replaces the current text. Use an empty string to remove it."
+                    },
+                    "dining_preferences": {
+                        "type": "string",
+                        "description": "The new dining preferences. This replaces the current text. Use an empty string to remove it."
+                    },
+                    "allergies": {
+                        "type": "string",
+                        "description": (
+                            "The new allergies or dietary restrictions. This replaces the current "
+                            "text, so include any that still apply. Use an empty string to remove it."
+                        )
+                    }
+                },
+                "required": ["booking_id"]
+            }
+        },
+
+        {
+            "name": "show_gallery",
+            "description": (
+                "Show the user the photo gallery of Dawa Village. "
+                "Use this tool when the user wants to see photos or pictures of "
+                "Dawa Village, its rooms or its amenities."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        },
     ]
 
     return tools
