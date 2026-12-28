@@ -274,3 +274,24 @@ def get_booking_message(result: dict) -> str:
         lines.append(f"*Total price:* {booking['total_price']}")
     lines += ["", "Please keep your booking ID. You will need it to view, change or cancel your booking."]
     return "\n".join(lines)
+
+
+def get_cancellation_message(result: dict) -> str:
+    """WhatsApp text for the result of the cancel_booking tool"""
+    if not result["success"]:
+        if result["reason"] == "issues":
+            return "Sorry, something went wrong and we could not cancel your booking. Please try again, or ask to speak with our team."
+        return "Sorry, we could not find a booking with that ID. Please check your booking ID and try again."
+
+    booking = result["booking_data"]
+    return "\n".join([
+        "Your booking at Dawa Village has been cancelled.",
+        "",
+        f"*Booking ID:* {booking['id']}",
+        f"*Name:* {booking['guest_name']}",
+        f"*Check-in:* {booking['check_in']}",
+        f"*Check-out:* {booking['check_out']}",
+        f"*Room(s):* {', '.join(booking['room_names'])}",
+        "",
+        "Would you like to make a new booking, or is there anything else we can help you with?",
+    ])
