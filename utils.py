@@ -295,3 +295,82 @@ def get_cancellation_message(result: dict) -> str:
         "",
         "Would you like to make a new booking, or is there anything else we can help you with?",
     ])
+
+
+def get_booking_info_message(result: dict, heading="Here are your booking details at Dawa Village:") -> str:
+    """WhatsApp text for the result of the show_booking_info tool"""
+    if not result["success"]:
+        if result["reason"] == "issues":
+            return "Sorry, something went wrong and we could not get your booking. Please try again, or ask to speak with our team."
+        return "Sorry, we could not find a booking with that ID. Please check your booking ID and try again."
+
+    booking = result["booking_data"]
+    lines = [
+        heading,
+        "",
+        f"*Booking ID:* {booking['id']}",
+        f"*Status:* {booking['status'].capitalize()}",
+        f"*Name:* {booking['guest_name']}",
+        f"*Contact:* {booking['contact_number']}",
+        f"*Check-in:* {booking['check_in']}",
+        f"*Check-out:* {booking['check_out']}",
+        f"*Guests:* {booking['adults']} adult(s), {booking['children']} child(ren)",
+        f"*Room(s):* {', '.join(booking['room_names'])}",
+    ]
+    for label, field in (
+        ("Special requests", "special_requests"),
+        ("Dining preferences", "dining_preferences"),
+        ("Allergies", "allergies"),
+        ("Total price", "total_price"),
+    ):
+        if booking[field]:
+            lines.append(f"*{label}:* {booking[field]}")
+
+    if booking["status"] == "cancelled":
+        lines += ["", "Would you like to make a new booking, or is there anything else we can help you with?"]
+    else:
+        lines += ["", "Would you like to change anything in your booking, or is there anything else we can help you with?"]
+    return "\n".join(lines)
+
+
+def _readable_reason(reason: str) -> str:
+    """Turn a reason from bookings.py into a sentence for the guest"""
+    if reason.startswith("issues"):
+        reason = "something went wrong with the booking details."
+    reason = reason.replace("check_in", "the check-in date").replace("check_out", "the check-out date")
+    return reason[0].upper() + reason[1:]
+
+
+def get_update_message(result: dict) -> str:
+    """WhatsApp text for the result of the update_booking tool"""
+    if result["success"]:
+        return get_booking_info_message(result, "Your booking at Dawa Village has been updated! ✅")
+
+    return (
+        f"Sorry, we could not update your booking. {_readable_reason(result['reason'])}\n\n"
+        "Please check your details and try again, or ask to speak with our team."
+    )
+
+
+def get_available_rooms_message(result: dict) -> str:
+    """WhatsApp text for the result of the show_available_rooms tool"""
+    if not result["success"]:
+        if result["reason"] == "issues":
+            return "Sorry, something went wrong and we could not check the available rooms. Please try again, or ask to speak with our team."
+        return f"Sorry, we could not check the available rooms. {_readable_reason(result['reason'])}"
+
+    dates = f"from {result['check_in']} to {result['check_out']}"
+    if not result["rooms"]:
+        return f"Sorry, no rooms are available {dates}. Would you like to try other dates?"
+
+    lines = [f"Available rooms at Dawa Village {dates}:"]
+    for room in result["rooms"]:
+        lines += ["", f"*{room['room_name']}* ({room['floor'].replace('_', ' ')})"]
+        if room["description"]:
+            lines.append(room["description"])
+        if room["max_guests"]:
+            lines.append(f"Sleeps up to {room['max_guests']}")
+        if room["price_per_night"] is not None:
+            lines.append(f"Price per night: {room['price_per_night']}")
+    lines += ["", "Which room(s) would you like to book?"]
+    return "\n".join(lines)

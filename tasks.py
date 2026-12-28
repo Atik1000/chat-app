@@ -1,7 +1,8 @@
 from celery_app import celery
 # Utils import
-from utils import (send_whatsapp_message, extract_message_fields, get_booking_message, get_cancellation_message)
-from bookings import create_booking, cancel_booking
+from utils import (send_whatsapp_message, extract_message_fields, get_booking_message, get_cancellation_message,
+                   get_booking_info_message, get_update_message, get_available_rooms_message)
+from bookings import create_booking, cancel_booking, get_booking, update_booking, get_available_rooms
 from deepseek_utils import (get_ds_function_tools, get_ai_instruction, serialize_content_blocks, get_deepseek_response_text)
 from users_db import (store_user, store_message, get_all_users, turn_on_auto_bot, turn_off_auto_bot, check_auto_bot_status,
                       check_if_last_message_within_timeframe, get_message_history, clear_message_history)
@@ -243,7 +244,7 @@ def process_webhook(self, payload: dict):
                         }
                     }
 
-                    send_whatsapp_message(user_payload, headers, url)
+                    # send_whatsapp_message(user_payload, headers, url)
 
                     # A failed send must not stop the tool result below from being saved: DeepSeek rejects a history without it
                     try:
@@ -252,8 +253,6 @@ def process_webhook(self, payload: dict):
                     except Exception as e:
                         print(f"Sending the booking message failed: {e!r}")
 
-                    storing_payload = {"to": sender, "role": "bot", "content": msg_body}
-                    process_ai_message.delay(storing_payload)
                     # marking that a message has already been sent to the user, so we don't send DeepSeek's text response again.
                     message_sent_already = True
 
@@ -279,7 +278,7 @@ def process_webhook(self, payload: dict):
                         }
                     }
 
-                    send_whatsapp_message(user_payload, headers, url)
+                    # send_whatsapp_message(user_payload, headers, url)
 
                     # A failed send must not stop the tool result below from being saved: DeepSeek rejects a history without it
                     try:
@@ -288,55 +287,151 @@ def process_webhook(self, payload: dict):
                     except Exception as e:
                         print(f"Sending the cancellation message failed: {e!r}")
 
-                    storing_payload = {"to": sender, "role": "bot", "content": msg_body}
-                    process_ai_message.delay(storing_payload)
-
                     # marking that a message has already been sent to the user, so we don't send DeepSeek's text response again.
                     message_sent_already = True
                 
-                if block.name == "speak_direct":
-                    # name = block.input.get("name")
-                    # print(f"Name: {name}")
-                    # str_sender = f"+{sender}"
-                    # payload = send_notification_talk_live_advisor("12568881990", name, str_sender)
+                if block.name == "show_booking_info":
+                    try:
+                        booking = get_booking(block.input.get("booking_id"))
+                        if booking:
+                            result = {"success": True, "booking_data": booking}
+                        else:
+                            result = {"success": False, "reason": "Booking not found."}
+                    except Exception as e:
+                        print(f"show_booking_info failed: {e!r}")
+                        result = {"success": False, "reason": "issues"}
 
-                    # send_whatsapp_message(payload, headers, url)
+                    msg_body = get_booking_info_message(result)
+                    user_payload = {
+                        "messaging_product": "whatsapp",
+                        "recipient_type": "individual",
+                        "to": sender,
+                        "type": "text",
+                        "text": {
+                            "body": msg_body
+                        }
+                    }
 
-                    # # Text only
-                    # msg_body = f"Thank you {name}! An advisor will contact you shortly."
-                    # user_payload = {
-                    #     "messaging_product": "whatsapp",
-                    #     "recipient_type": "individual",
-                    #     "to": sender,
-                    #     "type": "text",
-                    #     "text": {
-                    #         "body": msg_body
-                    #     }
-                    # }
 
-                    # send_whatsapp_message(user_payload, headers, url)
-
-                    # storing_payload = {"to": sender, "role": "bot", "content": msg_body}
-                    # process_ai_message.delay(storing_payload)
-
-                    pass
+                    # A failed send must not stop the tool result below from being saved: DeepSeek rejects a history without it
+                    try:
+                        send_whatsapp_message(user_payload, headers, url)
+                        process_ai_message.delay({"to": sender, "role": "bot", "content": msg_body})
+                    except Exception as e:
+                        print(f"Sending the booking info message failed: {e!r}")
 
                     # marking that a message has already been sent to the user, so we don't send DeepSeek's text response again.
                     message_sent_already = True
-                    
-                    result = {
-                        "request_sent": True
+
+                if block.name == "update_booking":
+                    try:
+                        # A null means "not changed", like a field that was left out
+                        changes = {k: v for k, v in block.input.items() if k != "booking_id" and v is not None}
+                        booking = update_booking(block.input.get("booking_id"), **changes)
+                        if not booking:
+                            result = {"success": False, "reason": "Booking not found."}
+                        elif booking.get("success") is False:
+                            result = booking
+                        else:
+                            result = {"success": True, "booking_data": booking}
+                    except ValueError as e:
+                        # Invalid dates or rooms, or rooms already booked: the guest can fix these
+                        result = {"success": False, "reason": str(e)}
+                    except Exception as e:
+                        print(f"update_booking failed: {e!r}")
+                        result = {"success": False, "reason": "issues"}
+
+                    msg_body = get_update_message(result)
+                    user_payload = {
+                        "messaging_product": "whatsapp",
+                        "recipient_type": "individual",
+                        "to": sender,
+                        "type": "text",
+                        "text": {
+                            "body": msg_body
+                        }
                     }
 
-                if block.name == "interested_in_business_offer":
-                    pass
+                    # A failed send must not stop the tool result below from being saved: DeepSeek rejects a history without it
+                    try:
+                        send_whatsapp_message(user_payload, headers, url)
+                        process_ai_message.delay({"to": sender, "role": "bot", "content": msg_body})
+                    except Exception as e:
+                        print(f"Sending the update message failed: {e!r}")
 
                     # marking that a message has already been sent to the user, so we don't send DeepSeek's text response again.
                     message_sent_already = True
-                    
-                    result = {
-                        "request_sent": True
+
+                if block.name == "show_available_rooms":
+                    check_in, check_out = block.input.get("check_in"), block.input.get("check_out")
+                    try:
+                        result = {
+                            "success": True,
+                            "check_in": check_in,
+                            "check_out": check_out,
+                            "rooms": get_available_rooms(check_in, check_out)
+                        }
+                    except ValueError as e:
+                        # Invalid dates: the guest can fix these
+                        result = {"success": False, "reason": str(e)}
+                    except Exception as e:
+                        print(f"show_available_rooms failed: {e!r}")
+                        result = {"success": False, "reason": "issues"}
+
+                    msg_body = get_available_rooms_message(result)
+                    user_payload = {
+                        "messaging_product": "whatsapp",
+                        "recipient_type": "individual",
+                        "to": sender,
+                        "type": "text",
+                        "text": {
+                            "body": msg_body
+                        }
                     }
+
+                    # A failed send must not stop the tool result below from being saved: DeepSeek rejects a history without it
+                    try:
+                        send_whatsapp_message(user_payload, headers, url)
+                        process_ai_message.delay({"to": sender, "role": "bot", "content": msg_body})
+                    except Exception as e:
+                        print(f"Sending the available rooms message failed: {e!r}")
+
+                    # marking that a message has already been sent to the user, so we don't send DeepSeek's text response again.
+                    message_sent_already = True
+
+                if block.name == "transfer_to_human":
+                    try:
+                        if turn_off_auto_bot(sender):
+                            result = {"success": True}
+                        else:
+                            result = {"success": False, "reason": "User not found."}
+                    except Exception as e:
+                        print(f"transfer_to_human failed: {e!r}")
+                        result = {"success": False, "reason": "issues"}
+
+                    if result["success"]:
+                        msg_body = "Thank you! We are transferring you to our team. A representative of Dawa Village will reply to you here soon."
+                    else:
+                        msg_body = "Sorry, something went wrong and we could not transfer you to our team. Please try again."
+                    user_payload = {
+                        "messaging_product": "whatsapp",
+                        "recipient_type": "individual",
+                        "to": sender,
+                        "type": "text",
+                        "text": {
+                            "body": msg_body
+                        }
+                    }
+
+                    # A failed send must not stop the tool result below from being saved: DeepSeek rejects a history without it
+                    try:
+                        send_whatsapp_message(user_payload, headers, url)
+                        process_ai_message.delay({"to": sender, "role": "bot", "content": msg_body})
+                    except Exception as e:
+                        print(f"Sending the transfer message failed: {e!r}")
+
+                    # marking that a message has already been sent to the user, so we don't send DeepSeek's text response again.
+                    message_sent_already = True
 
                 tool_results.append({
                     "type": "tool_result",

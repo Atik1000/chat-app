@@ -98,15 +98,27 @@ def get_ds_function_tools():
         {
             "name": "show_available_rooms",
             "description": (
-                "Show the user the available rooms and their prices. "
+                "Show the user the rooms that are available for their dates, with prices. "
                 "Use this tool when the user asks which rooms are available or "
                 "what they cost, and before asking the user which room they want "
-                "to book. Do NOT use this tool to create a booking."
+                "to book. If the user has not provided their check-in and check-out "
+                "dates, DO NOT call this tool; ask the user for them first. "
+                "Never guess or make up a date. "
+                "Do NOT use this tool to create a booking."
             ),
             "input_schema": {
                 "type": "object",
-                "properties": {},
-                "required": []
+                "properties": {
+                    "check_in": {
+                        "type": "string",
+                        "description": "Check-in date in YYYY-MM-DD format. Cannot be in the past."
+                    },
+                    "check_out": {
+                        "type": "string",
+                        "description": "Check-out date in YYYY-MM-DD format. Must be after check_in."
+                    }
+                },
+                "required": ["check_in", "check_out"]
             }
         },
 

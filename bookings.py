@@ -141,12 +141,14 @@ def get_available_rooms(check_in, check_out):
     List the bookable rooms that are free for every night of the stay.
 
     Raises:
-        ValueError if a date is invalid or check_out is not after check_in
+        ValueError if a date is invalid, check_in is in the past or check_out is not after check_in
 
     Returns:
         List of room dicts
     """
     nights = _nights(_to_date(check_in), _to_date(check_out))
+    if nights[0] < date.today():
+        raise ValueError("check_in cannot be in the past.")
 
     return [
         room for room in get_all_rooms(bookable_only=True)
