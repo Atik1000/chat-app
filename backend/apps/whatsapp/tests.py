@@ -256,3 +256,39 @@ class WhatsAppBotAndWebhookTests(APITestCase):
         self.assertEqual(len(sent), 1)
         self.assertEqual(sent[0]["type"], "interactive")
         self.assertEqual(sent[0]["interactive"]["type"], "carousel")
+
+    def test_dashboard_reports_and_csv_export(self):
+        from datetime import date, timedelta
+        from decimal import Decimal
+        from apps.bookings.services import create_booking
+        from apps.rooms.models import Room
+
+        self.client.force_authenticate(user=self.admin)
+        room = Room.objects.create(room_name="Sage", floor="ground_floor", price_per_night=Decimal("100.00"), max_guests=2)
+        ci = date.today() + timedelta(days=2)
+        co = date.today() + timedelta(days=5)
+        res = create_booking(
+            guest_name="Report Guest",
+            contact_number="256700555666",
+            check_in=ci,
+            check_out=co,
+            adults=2,
+            room_ids=[room.id],
+            source="manual",
+            status="confirmed",
+        )
+        self.assertTrue(res["success"])
+
+        report = self.client.get("/api/v1/dashboard/reports/?days=30")
+        self.assertEqual(report.status_code, status.HTTP_200_OK)
+        self.assertEqual(report.data["bookings_total"], 1)
+        self.assertEqual(report.data["bookings_confirmed"], 1)
+        self.assertEqual(str(report.data["total_revenue"]), "300.00")
+        self.assertEqual(report.data["room_performance"][0]["room_name"], "Sage")
+
+        csv_resp = self.client.get("/api/v1/dashboard/reports/export/?days=30")
+        self.assertEqual(csv_resp.status_code, status.HTTP_200_OK)
+        self.assertIn("text/csv", csv_resp["Content-Type"])
+        body = csv_resp.content.decode("utf-8")
+        self.assertIn("Report Guest", body)
+        self.assertIn("300.00", body)

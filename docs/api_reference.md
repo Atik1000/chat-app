@@ -191,6 +191,18 @@ Permanently deletes the booking and cascades deletion of its `BookingRoomNight` 
 ### `GET /api/v1/dashboard/stats/`
 Returns live KPI counts (`rooms_total`, `rooms_open`, `rooms_paused`, `bookings_total`, `bookings_open`, `bookings_confirmed`, `bookings_cancelled`, `total_revenue`, `whatsapp_contacts`, `unread_messages`), plus `upcoming_check_ins` (next 6) and `recent_bookings` (latest 8).
 
+### `GET /api/v1/dashboard/reports/?days=30|90|365|all`
+Returns analytics and income report data for the selected time window:
+- `total_revenue`, `confirmed_revenue`, `open_revenue`
+- `bookings_total`, `bookings_confirmed`, `bookings_open`, `bookings_cancelled`, `cancellation_rate`
+- `average_booking_value`, `average_nights`, `total_room_nights`, `occupancy_rate`
+- `trend`: period-by-period income, bookings, and cancelled counts
+- `by_source`: `whatsapp` vs `manual` count and revenue
+- `room_performance`: per-room bookings, nights booked, and estimated income
+
+### `GET /api/v1/dashboard/reports/export/?days=30|90|365|all&status=&source=`
+Downloads a formatted CSV financial and booking report with a summary total row (excluding cancelled bookings).
+
 ---
 
 ## 7. WhatsApp & AI Chatbot API (`/api/v1/whatsapp/` & root Meta routes)

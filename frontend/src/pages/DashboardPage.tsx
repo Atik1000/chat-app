@@ -34,7 +34,13 @@ export function DashboardPage() {
             Live room inventory, active bookings, and WhatsApp concierge activity.
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <Link
+            to="/reports"
+            className="rounded-lg border border-[var(--color-border)] bg-white px-4 py-2 text-sm font-medium text-[var(--color-ink)] transition hover:bg-[var(--color-surface-muted)]"
+          >
+            Reports & income
+          </Link>
           <Link
             to="/rooms"
             className="rounded-lg border border-[var(--color-border)] bg-white px-4 py-2 text-sm font-medium text-[var(--color-ink)] transition hover:bg-[var(--color-surface-muted)]"

@@ -107,3 +107,47 @@ class DashboardStatsSerializer(serializers.Serializer):
     unread_messages = serializers.IntegerField()
     upcoming_check_ins = BookingReadSerializer(many=True)
     recent_bookings = BookingReadSerializer(many=True)
+
+
+class ReportTrendPointSerializer(serializers.Serializer):
+    period = serializers.CharField()
+    revenue = serializers.DecimalField(max_digits=14, decimal_places=2)
+    bookings = serializers.IntegerField()
+    cancelled = serializers.IntegerField()
+
+
+class ReportSourceBreakdownSerializer(serializers.Serializer):
+    source = serializers.CharField()
+    count = serializers.IntegerField()
+    revenue = serializers.DecimalField(max_digits=14, decimal_places=2)
+
+
+class ReportRoomPerformanceSerializer(serializers.Serializer):
+    room_id = serializers.IntegerField()
+    room_name = serializers.CharField()
+    floor = serializers.CharField()
+    availability_status = serializers.CharField()
+    bookings_count = serializers.IntegerField()
+    nights_booked = serializers.IntegerField()
+    revenue = serializers.DecimalField(max_digits=14, decimal_places=2)
+
+
+class DashboardReportSerializer(serializers.Serializer):
+    range_label = serializers.CharField()
+    start_date = serializers.CharField(allow_null=True)
+    end_date = serializers.CharField()
+    total_revenue = serializers.DecimalField(max_digits=14, decimal_places=2)
+    confirmed_revenue = serializers.DecimalField(max_digits=14, decimal_places=2)
+    open_revenue = serializers.DecimalField(max_digits=14, decimal_places=2)
+    bookings_total = serializers.IntegerField()
+    bookings_confirmed = serializers.IntegerField()
+    bookings_open = serializers.IntegerField()
+    bookings_cancelled = serializers.IntegerField()
+    cancellation_rate = serializers.FloatField()
+    average_booking_value = serializers.DecimalField(max_digits=14, decimal_places=2)
+    average_nights = serializers.FloatField()
+    total_room_nights = serializers.IntegerField()
+    occupancy_rate = serializers.FloatField()
+    trend = ReportTrendPointSerializer(many=True)
+    by_source = ReportSourceBreakdownSerializer(many=True)
+    room_performance = ReportRoomPerformanceSerializer(many=True)

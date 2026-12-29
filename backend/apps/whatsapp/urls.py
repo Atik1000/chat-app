@@ -3,6 +3,8 @@ from django.urls import path
 from .views import (
     AdminSendWhatsAppView,
     AutoBotToggleView,
+    DashboardReportExportCSVView,
+    DashboardReportsView,
     DashboardStatsView,
     LastMessageTimeframeView,
     SendTemplateMessageView,
@@ -31,4 +33,6 @@ whatsapp_urlpatterns = [
 
 dashboard_urlpatterns = [
     path("stats/", DashboardStatsView.as_view(), name="dashboard-stats"),
+    path("reports/", DashboardReportsView.as_view(), name="dashboard-reports"),
+    path("reports/export/", DashboardReportExportCSVView.as_view(), name="dashboard-reports-export"),
 ]

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
+  BarChart3,
   BedDouble,
   BookOpen,
   Building2,
@@ -20,6 +21,7 @@ const NAV_ITEMS = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
   { to: "/rooms", label: "Rooms", icon: BedDouble },
   { to: "/bookings", label: "Bookings", icon: CalendarCheck2 },
+  { to: "/reports", label: "Reports", icon: BarChart3 },
   { to: "/whatsapp", label: "WhatsApp", icon: MessageCircle },
   { to: "/hotel-info", label: "Hotel info", icon: Building2 },
   { to: "/admins", label: "Admins", icon: ShieldCheck },

@@ -128,3 +128,47 @@ export interface WhatsAppConfig {
   deepseek_configured: boolean;
   verify_token_configured: boolean;
 }
+
+export interface ReportTrendPoint {
+  period: string;
+  revenue: string;
+  bookings: number;
+  cancelled: number;
+}
+
+export interface ReportSourceBreakdown {
+  source: BookingSource;
+  count: number;
+  revenue: string;
+}
+
+export interface ReportRoomPerformance {
+  room_id: number;
+  room_name: string;
+  floor: Floor;
+  availability_status: AvailabilityStatus;
+  bookings_count: number;
+  nights_booked: number;
+  revenue: string;
+}
+
+export interface DashboardReport {
+  range_label: string;
+  start_date: string | null;
+  end_date: string;
+  total_revenue: string;
+  confirmed_revenue: string;
+  open_revenue: string;
+  bookings_total: number;
+  bookings_confirmed: number;
+  bookings_open: number;
+  bookings_cancelled: number;
+  cancellation_rate: number;
+  average_booking_value: string;
+  average_nights: number;
+  total_room_nights: number;
+  occupancy_rate: number;
+  trend: ReportTrendPoint[];
+  by_source: ReportSourceBreakdown[];
+  room_performance: ReportRoomPerformance[];
+}

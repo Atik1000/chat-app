@@ -1,10 +1,12 @@
+import csv
 import logging
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 
 from django.conf import settings
-from django.db.models import Count, OuterRef, Subquery, Sum
-from django.db.models.functions import Coalesce
+from django.db.models import Count, OuterRef, Q, Subquery, Sum
+from django.db.models.functions import Coalesce, TruncDate, TruncMonth
 from django.http import FileResponse, HttpResponse
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -14,7 +16,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.bookings.models import Booking
+from apps.bookings.models import Booking, BookingRoomNight
 from apps.bookings.serializers import BookingReadSerializer
 from apps.hotel.models import HotelProfile
 from apps.rooms.models import Room
@@ -24,6 +26,7 @@ from .serializers import (
     AdminSendMessageSerializer,
     AutoBotStatusResponseSerializer,
     AutoBotToggleSerializer,
+    DashboardReportSerializer,
     DashboardStatsSerializer,
     GenericSuccessSerializer,
     LastMessageTimeframeSerializer,
@@ -446,3 +449,235 @@ class DashboardStatsView(APIView):
             "recent_bookings": BookingReadSerializer(recent, many=True).data,
         }
         return Response(data)
+
+
+def _filter_bookings_by_days(queryset, days_param: str):
+    today = timezone.localdate()
+    raw = (days_param or "30").strip().lower()
+    if raw == "all":
+        return queryset, None, today, "All time"
+    try:
+        days = int(raw)
+        if days <= 0 or days > 3650:
+            days = 30
+    except ValueError:
+        days = 30
+    start_date = today - timedelta(days=days - 1)
+    return queryset.filter(created_at__date__gte=start_date), start_date, today, f"Last {days} days"
+
+
+class DashboardReportsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        tags=["Dashboard"],
+        parameters=[
+            OpenApiParameter("days", str, required=False, description="Number of days: 30, 90, 365, or all"),
+        ],
+        responses={200: DashboardReportSerializer},
+    )
+    def get(self, request):
+        days_param = request.query_params.get("days", "30")
+        qs, start_date, today, range_label = _filter_bookings_by_days(
+            Booking.objects.prefetch_related("rooms"),
+            days_param,
+        )
+
+        active_qs = qs.exclude(status=Booking.Status.CANCELLED)
+        confirmed_qs = qs.filter(status=Booking.Status.CONFIRMED)
+        open_qs = qs.filter(status=Booking.Status.OPEN)
+        cancelled_qs = qs.filter(status=Booking.Status.CANCELLED)
+
+        bookings_total = qs.count()
+        bookings_confirmed = confirmed_qs.count()
+        bookings_open = open_qs.count()
+        bookings_cancelled = cancelled_qs.count()
+        active_count = bookings_confirmed + bookings_open
+
+        total_revenue = active_qs.aggregate(total=Sum("total_price")).get("total") or Decimal("0.00")
+        confirmed_revenue = confirmed_qs.aggregate(total=Sum("total_price")).get("total") or Decimal("0.00")
+        open_revenue = open_qs.aggregate(total=Sum("total_price")).get("total") or Decimal("0.00")
+
+        cancellation_rate = round((bookings_cancelled / bookings_total) * 100, 1) if bookings_total else 0.0
+        avg_booking_value = (
+            (total_revenue / active_count).quantize(Decimal("0.01")) if active_count else Decimal("0.00")
+        )
+
+        total_nights_stays = 0
+        for bk in active_qs.only("check_in", "check_out"):
+            total_nights_stays += max((bk.check_out - bk.check_in).days, 0)
+        average_nights = round(total_nights_stays / active_count, 1) if active_count else 0.0
+
+        # Room-night occupancy in the selected period
+        rooms_qs = Room.objects.filter(is_active=True).order_by("id")
+        rooms_count = rooms_qs.count()
+        nights_qs = BookingRoomNight.objects.all()
+        if start_date is not None:
+            nights_qs = nights_qs.filter(night__gte=start_date, night__lte=today)
+            period_days = max((today - start_date).days + 1, 1)
+        else:
+            period_days = 30
+        total_room_nights = nights_qs.count()
+        capacity_nights = rooms_count * period_days
+        occupancy_rate = round(min((total_room_nights / capacity_nights) * 100, 100.0), 1) if capacity_nights else 0.0
+
+        # Trend series (daily for <= 31 days, monthly otherwise)
+        use_daily = start_date is not None and (today - start_date).days <= 31
+        trunc_fn = TruncDate("created_at") if use_daily else TruncMonth("created_at")
+        grouped = (
+            qs.annotate(period=trunc_fn)
+            .values("period")
+            .annotate(
+                bookings=Count("id"),
+                cancelled=Count("id", filter=Q(status=Booking.Status.CANCELLED)),
+                revenue=Sum("total_price", filter=~Q(status=Booking.Status.CANCELLED)),
+            )
+            .order_by("period")
+        )
+        trend = [
+            {
+                "period": row["period"].strftime("%b %d") if use_daily else row["period"].strftime("%b %Y"),
+                "revenue": row["revenue"] or Decimal("0.00"),
+                "bookings": row["bookings"],
+                "cancelled": row["cancelled"],
+            }
+            for row in grouped
+            if row["period"] is not None
+        ]
+
+        # Breakdown by source (whatsapp vs manual)
+        by_source = []
+        for source_val in (Booking.Source.WHATSAPP, Booking.Source.MANUAL):
+            src_qs = qs.filter(source=source_val)
+            src_rev = (
+                src_qs.exclude(status=Booking.Status.CANCELLED)
+                .aggregate(total=Sum("total_price"))
+                .get("total")
+                or Decimal("0.00")
+            )
+            by_source.append({
+                "source": source_val,
+                "count": src_qs.count(),
+                "revenue": src_rev,
+            })
+
+        # Room performance
+        room_perf_map: dict[int, dict] = {
+            r.id: {
+                "room_id": r.id,
+                "room_name": r.room_name,
+                "floor": r.floor,
+                "availability_status": "open" if r.is_bookable else "paused",
+                "bookings_count": 0,
+                "nights_booked": 0,
+                "revenue": Decimal("0.00"),
+            }
+            for r in rooms_qs
+        }
+        for bk in active_qs:
+            nights_count = max((bk.check_out - bk.check_in).days, 0)
+            for room in bk.rooms.all():
+                entry = room_perf_map.get(room.id)
+                if not entry:
+                    continue
+                entry["bookings_count"] += 1
+                entry["nights_booked"] += nights_count
+                if room.price_per_night is not None:
+                    entry["revenue"] += (room.price_per_night * nights_count).quantize(Decimal("0.01"))
+
+        room_performance = sorted(
+            room_perf_map.values(),
+            key=lambda x: (x["revenue"], x["nights_booked"]),
+            reverse=True,
+        )
+
+        return Response({
+            "range_label": range_label,
+            "start_date": start_date.isoformat() if start_date else None,
+            "end_date": today.isoformat(),
+            "total_revenue": total_revenue,
+            "confirmed_revenue": confirmed_revenue,
+            "open_revenue": open_revenue,
+            "bookings_total": bookings_total,
+            "bookings_confirmed": bookings_confirmed,
+            "bookings_open": bookings_open,
+            "bookings_cancelled": bookings_cancelled,
+            "cancellation_rate": cancellation_rate,
+            "average_booking_value": avg_booking_value,
+            "average_nights": average_nights,
+            "total_room_nights": total_room_nights,
+            "occupancy_rate": occupancy_rate,
+            "trend": trend,
+            "by_source": by_source,
+            "room_performance": room_performance,
+        })
+
+
+class DashboardReportExportCSVView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        tags=["Dashboard"],
+        parameters=[
+            OpenApiParameter("days", str, required=False),
+            OpenApiParameter("status", str, required=False),
+            OpenApiParameter("source", str, required=False),
+        ],
+        responses={200: bytes},
+    )
+    def get(self, request):
+        days_param = request.query_params.get("days", "all")
+        qs, _, today, _ = _filter_bookings_by_days(
+            Booking.objects.prefetch_related("rooms").order_by("-created_at"),
+            days_param,
+        )
+        status_filter = request.query_params.get("status", "").strip()
+        if status_filter in Booking.Status.values:
+            qs = qs.filter(status=status_filter)
+        source_filter = request.query_params.get("source", "").strip()
+        if source_filter in Booking.Source.values:
+            qs = qs.filter(source=source_filter)
+
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = f'attachment; filename="dawa-village-report-{today.isoformat()}.csv"'
+
+        writer = csv.writer(response)
+        writer.writerow([
+            "Booking ID",
+            "Guest Name",
+            "Contact Number",
+            "Check-in",
+            "Check-out",
+            "Nights",
+            "Adults",
+            "Children",
+            "Rooms",
+            "Source",
+            "Status",
+            "Total Price (USD)",
+            "Created At",
+        ])
+
+        total_active_revenue = Decimal("0.00")
+        for bk in qs:
+            if bk.status != Booking.Status.CANCELLED and bk.total_price is not None:
+                total_active_revenue += bk.total_price
+            writer.writerow([
+                bk.id,
+                bk.guest_name,
+                bk.contact_number,
+                bk.check_in.isoformat(),
+                bk.check_out.isoformat(),
+                bk.nights_count,
+                bk.adults,
+                bk.children,
+                ", ".join(r.room_name for r in bk.rooms.all()),
+                bk.source,
+                bk.status,
+                f"{bk.total_price:.2f}" if bk.total_price is not None else "",
+                bk.created_at.strftime("%Y-%m-%d %H:%M"),
+            ])
+
+        writer.writerow([])
+        writer.writerow(["Total Active Revenue (excl. cancelled)", f"{total_active_revenue:.2f}"])
+        return response

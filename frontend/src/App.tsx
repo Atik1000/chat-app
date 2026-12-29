@@ -9,6 +9,7 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { HotelInfoPage } from "./pages/HotelInfoPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ProfilePage } from "./pages/ProfilePage";
+import { ReportsPage } from "./pages/ReportsPage";
 import { RoomDetailPage } from "./pages/RoomDetailPage";
 import { RoomsPage } from "./pages/RoomsPage";
 import { WhatsAppPage } from "./pages/WhatsAppPage";
@@ -47,6 +48,7 @@ export function App() {
               <Route path="/rooms/:id" element={<RoomDetailPage />} />
               <Route path="/bookings" element={<BookingsPage />} />
               <Route path="/bookings/:id" element={<BookingDetailPage />} />
+              <Route path="/reports" element={<ReportsPage />} />
               <Route path="/whatsapp" element={<WhatsAppPage />} />
               <Route path="/hotel-info" element={<HotelInfoPage />} />
               <Route path="/admins" element={<AdminsPage />} />
