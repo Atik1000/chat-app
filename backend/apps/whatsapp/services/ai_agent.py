@@ -125,6 +125,24 @@ def get_ds_function_tools() -> list[dict]:
             },
         },
         {
+            "name": "show_room_images",
+            "description": (
+                "Send photos and details of a specific bookable room to the guest on WhatsApp. "
+                "Call this tool whenever a guest asks for pictures of a specific room OR when you suggest/recommend a room."
+            ),
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "room_name": {
+                        "type": "string",
+                        "enum": room_names,
+                        "description": "Exact name of the room to show photos for.",
+                    },
+                },
+                "required": ["room_name"],
+            },
+        },
+        {
             "name": "show_gallery",
             "description": "Show the photo gallery carousel of Dawa Village.",
             "input_schema": {"type": "object", "properties": {}, "required": []},
@@ -234,7 +252,8 @@ Current date & time (Africa/Kampala): {current_local_dt}
 4. show_booking_info
 5. cancel_booking
 6. update_booking
-7. show_gallery
+7. show_room_images
+8. show_gallery
 
 # Booking Flow
 1. Ask for guest name and contact number (mention they can use their current WhatsApp number).
@@ -249,10 +268,12 @@ Current date & time (Africa/Kampala): {current_local_dt}
 - Use show_booking_info before updating a booking.
 - Confirm before calling cancel_booking or update_booking.
 
-# Gallery & Human Transfer
-- Call show_gallery when guests ask to see pictures.
+# Gallery, Room Photos & Human Transfer
+- When a guest asks for photos of a specific room OR when you suggest/recommend a specific room, call show_room_images with that room's name so they receive the room's photo(s) alongside the details.
+- When you check dates, call show_available_rooms (it automatically attaches photos of available rooms that have images).
+- Call show_gallery when guests ask to see general villa pictures.
 - Call transfer_to_human when guests ask for a human representative.
-- If you receive "book_a_stay_[index]", the guest wants to start booking now.
+- If you receive "book_a_stay_[room_name]_[index]" or "book_a_stay_[index]", the guest wants to start booking that room/stay now.
 
 ## Formatting & Rules
 1. Keep responses under 1550 characters (WhatsApp limit).

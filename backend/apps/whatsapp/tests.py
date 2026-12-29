@@ -182,3 +182,77 @@ class WhatsAppBotAndWebhookTests(APITestCase):
         clr = self.client.delete("/api/v1/whatsapp/contacts/256700123456/messages/")
         self.assertEqual(clr.status_code, status.HTTP_200_OK)
         self.assertEqual(WhatsAppUser.objects.get(wp_number="256700123456").messages.count(), 0)
+
+    def test_room_images_and_available_rooms_send_photos(self):
+        from decimal import Decimal
+        from apps.rooms.models import Room
+        from apps.whatsapp.services.ai_agent import get_ai_instruction, get_ds_function_tools
+
+        room1 = Room.objects.create(
+            room_name="Aloe",
+            floor="ground_floor",
+            price_per_night=Decimal("120.00"),
+            max_guests=2,
+            description="Garden suite.",
+            images=["/media/room_images/aloe1.webp"],
+        )
+        room2 = Room.objects.create(
+            room_name="Mint",
+            floor="first_floor",
+            price_per_night=Decimal("150.00"),
+            max_guests=2,
+            description="Bright first-floor suite.",
+            images=["/media/room_images/mint1.webp", "/media/room_images/mint2.webp"],
+        )
+
+        # Tool & prompt expose show_room_images
+        tool_names = [t["name"] for t in get_ds_function_tools()]
+        self.assertIn("show_room_images", tool_names)
+        self.assertIn("show_room_images", get_ai_instruction())
+
+        with override_settings(PUBLIC_BASE_URL="https://example.com"):
+            # Single image -> image message payload
+            p1 = carousel.room_images_payloads("123", room1)
+            self.assertEqual(len(p1), 1)
+            self.assertEqual(p1[0]["type"], "image")
+            self.assertEqual(p1[0]["image"]["link"], "https://example.com/media/room_images/aloe1.webp")
+            self.assertIn("*Aloe*", p1[0]["image"]["caption"])
+
+            # Multiple images -> carousel payload
+            p2 = carousel.room_images_payloads("123", room2)
+            self.assertEqual(len(p2), 1)
+            self.assertEqual(p2[0]["type"], "interactive")
+            self.assertEqual(p2[0]["interactive"]["type"], "carousel")
+            self.assertEqual(len(p2[0]["interactive"]["action"]["cards"]), 2)
+
+            # Available rooms carousel payload
+            avail_payload = carousel.available_rooms_image_payload(
+                "123",
+                [
+                    {"room_name": "Aloe", "floor": "ground_floor", "images": room1.images, "max_guests": 2, "price_per_night": "120.00"},
+                    {"room_name": "Mint", "floor": "first_floor", "images": room2.images, "max_guests": 2, "price_per_night": "150.00"},
+                ],
+                "2030-01-01",
+                "2030-01-03",
+            )
+            self.assertEqual(avail_payload["type"], "interactive")
+            self.assertEqual(len(avail_payload["interactive"]["action"]["cards"]), 2)
+
+        # Test show_room_images execution inside process_webhook
+        store = {}
+        block = SimpleNamespace(type="tool_use", id="t2", name="show_room_images", input={"room_name": "Mint"})
+        fake_client = SimpleNamespace(
+            messages=SimpleNamespace(create=lambda **_: SimpleNamespace(content=[block]))
+        )
+        sent = []
+        with patch.object(tasks, "get_data", lambda s: store.get(s, {})), \
+                patch.object(tasks, "set_data", store.__setitem__), \
+                patch.object(tasks, "get_deepseek_client", return_value=fake_client), \
+                patch.object(tasks, "send_whatsapp_message", side_effect=lambda p, h, u: sent.append(p) or {"success": True}), \
+                patch.object(tasks.process_ai_message, "delay"), \
+                override_settings(PUBLIC_BASE_URL="https://example.com"):
+            tasks.process_webhook.run(PAYLOAD)
+
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0]["type"], "interactive")
+        self.assertEqual(sent[0]["interactive"]["type"], "carousel")

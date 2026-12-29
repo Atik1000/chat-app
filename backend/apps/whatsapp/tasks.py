@@ -19,7 +19,12 @@ from apps.whatsapp.services.ai_agent import (
     get_ds_function_tools,
     serialize_content_blocks,
 )
-from apps.whatsapp.services.carousel import villa_pictures_carousel_payload
+from apps.rooms.models import Room
+from apps.whatsapp.services.carousel import (
+    available_rooms_image_payload,
+    room_images_payloads,
+    villa_pictures_carousel_payload,
+)
 from apps.whatsapp.services.repository import store_message, store_user, turn_off_auto_bot
 from apps.whatsapp.services.whatsapp_api import (
     extract_message_fields,
@@ -239,19 +244,86 @@ def process_webhook(self, payload: dict):
                     check_in = block.input.get("check_in")
                     check_out = block.input.get("check_out")
                     try:
+                        rooms_list = get_available_rooms(check_in, check_out)
                         result = {
                             "success": True,
                             "check_in": check_in,
                             "check_out": check_out,
-                            "rooms": get_available_rooms(check_in, check_out),
+                            "rooms": rooms_list,
                         }
                     except ValueError as exc:
+                        rooms_list = []
                         result = {"success": False, "reason": str(exc)}
                     except Exception as exc:
                         logger.exception("show_available_rooms tool failed: %s", exc)
+                        rooms_list = []
                         result = {"success": False, "reason": "issues"}
 
                     _send_text_and_record(sender, get_available_rooms_message(result), headers, url)
+
+                    if rooms_list:
+                        try:
+                            img_payload = available_rooms_image_payload(sender, rooms_list, check_in or "", check_out or "")
+                            if img_payload:
+                                send_whatsapp_message(img_payload, headers, url)
+                                process_ai_message.delay({
+                                    "to": sender,
+                                    "role": "bot",
+                                    "content": "[Available rooms photo preview]",
+                                })
+                        except Exception as exc:
+                            logger.exception("Failed sending available room images to %s: %s", sender, exc)
+                    message_sent_already = True
+
+                elif block.name == "show_room_images":
+                    room_name = (block.input.get("room_name") or "").strip()
+                    try:
+                        room = Room.objects.filter(
+                            room_name__iexact=room_name,
+                            is_active=True,
+                        ).first()
+                        if not room:
+                            result = {"success": False, "reason": f"Room '{room_name}' not found."}
+                            _send_text_and_record(
+                                sender,
+                                f"Sorry, I could not find a room named *{room_name}*.",
+                                headers,
+                                url,
+                            )
+                        else:
+                            payloads = room_images_payloads(sender, room)
+                            price_txt = f" — ${room.price_per_night}/night" if room.price_per_night is not None else ""
+                            summary = (
+                                f"*{room.room_name}* ({room.get_floor_display()}, up to {room.max_guests} guests){price_txt}"
+                            )
+                            if room.description:
+                                summary = f"{summary}\n{room.description}"
+                            if payloads:
+                                result = {"success": True, "room_name": room.room_name, "images_sent": len(room.images or [])}
+                                for p in payloads:
+                                    send_whatsapp_message(p, headers, url)
+                                process_ai_message.delay({
+                                    "to": sender,
+                                    "role": "bot",
+                                    "content": f"[Room photos: {room.room_name}]\n{summary}",
+                                })
+                            else:
+                                result = {"success": True, "room_name": room.room_name, "images_sent": 0}
+                                _send_text_and_record(
+                                    sender,
+                                    f"{summary}\n\nNo custom photos are uploaded for this room yet. Ask for *gallery* to see villa photos!",
+                                    headers,
+                                    url,
+                                )
+                    except Exception as exc:
+                        logger.exception("show_room_images tool failed: %s", exc)
+                        result = {"success": False, "reason": "issues"}
+                        _send_text_and_record(
+                            sender,
+                            "Sorry, I could not send the room photos right now. Please try again shortly.",
+                            headers,
+                            url,
+                        )
                     message_sent_already = True
 
                 elif block.name == "transfer_to_human":
