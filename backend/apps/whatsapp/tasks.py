@@ -1,0 +1,323 @@
+import json
+import logging
+
+import anthropic
+import redis
+from celery import shared_task
+from django.conf import settings
+
+from apps.bookings.services import (
+    cancel_booking,
+    create_booking,
+    get_available_rooms,
+    get_booking,
+    update_booking,
+)
+from apps.whatsapp.services.ai_agent import (
+    get_ai_instruction,
+    get_deepseek_response_text,
+    get_ds_function_tools,
+    serialize_content_blocks,
+)
+from apps.whatsapp.services.carousel import villa_pictures_carousel_payload
+from apps.whatsapp.services.repository import store_message, store_user, turn_off_auto_bot
+from apps.whatsapp.services.whatsapp_api import (
+    extract_message_fields,
+    get_available_rooms_message,
+    get_booking_info_message,
+    get_booking_message,
+    get_cancellation_message,
+    get_update_message,
+    send_whatsapp_message,
+    whatsapp_auth_headers,
+    whatsapp_messages_url,
+)
+
+logger = logging.getLogger("whatsapp-bot")
+
+_redis_client = None
+_deepseek_client = None
+
+
+def get_redis_client():
+    global _redis_client
+    if _redis_client is None:
+        _redis_client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    return _redis_client
+
+
+def get_deepseek_client():
+    global _deepseek_client
+    if _deepseek_client is None:
+        _deepseek_client = anthropic.Anthropic(
+            api_key=settings.ANTHROPIC_API_KEY,
+            base_url=settings.ANTHROPIC_BASE_URL,
+        )
+    return _deepseek_client
+
+
+def data_key(sender: str) -> str:
+    return f"dawa_wa:data:{sender}"
+
+
+def get_data(sender: str) -> dict:
+    raw = get_redis_client().get(data_key(sender))
+    return json.loads(raw) if raw else {}
+
+
+def set_data(sender: str, data: dict):
+    get_redis_client().setex(data_key(sender), 60 * 60, json.dumps(data))
+
+
+def get_history(sender: str) -> list:
+    return get_data(sender).get("messages", [])
+
+
+def add_message(sender: str, role: str, text_content: str):
+    data = get_data(sender)
+    messages = data.get("messages", [])
+    messages.append({"role": role, "content": [{"type": "text", "text": text_content or ""}]})
+    data["messages"] = messages
+    set_data(sender, data)
+
+
+def add_message_raw(sender: str, role: str, content):
+    data = get_data(sender)
+    messages = data.get("messages", [])
+    messages.append({"role": role, "content": content})
+    data["messages"] = messages
+    set_data(sender, data)
+
+
+def _send_text_and_record(sender: str, msg_body: str, headers: dict, url: str):
+    payload = {
+        "messaging_product": "whatsapp",
+        "recipient_type": "individual",
+        "to": sender,
+        "type": "text",
+        "text": {"body": msg_body},
+    }
+    try:
+        send_whatsapp_message(payload, headers, url)
+        process_ai_message.delay({"to": sender, "role": "bot", "content": msg_body})
+    except Exception as exc:
+        logger.exception("Failed sending WhatsApp message to %s: %s", sender, exc)
+
+
+@shared_task(bind=True, max_retries=3, default_retry_delay=10)
+def process_webhook(self, payload: dict):
+    url = whatsapp_messages_url()
+    headers = whatsapp_auth_headers()
+    client = get_deepseek_client()
+
+    for entry in payload.get("entry", []):
+        for change in entry.get("changes", []):
+            value = change.get("value", {})
+
+            profile_name = None
+            try:
+                profile_name = value["contacts"][0]["profile"]["name"]
+            except Exception:
+                pass
+
+            messages = value.get("messages")
+            if not messages:
+                continue
+
+            msg = messages[0]
+            sender = msg.get("from") or msg.get("from_user_id")
+            if not sender:
+                continue
+
+            _, _, button_msg_id, text_body, media_id, _, _, _ = extract_message_fields(msg)
+            if button_msg_id:
+                text_body = button_msg_id
+            if media_id:
+                text_body = "[Media message received]"
+
+            add_message(sender, "user", text_body or "")
+
+            message = client.messages.create(
+                model=settings.DEEPSEEK_MODEL,
+                max_tokens=1000,
+                system=get_ai_instruction(),
+                tools=get_ds_function_tools(),
+                messages=get_history(sender),
+            )
+
+            assistant_content = serialize_content_blocks(message.content)
+            add_message_raw(sender, "assistant", assistant_content)
+
+            tool_results = []
+            message_sent_already = False
+
+            for block in message.content:
+                if block.type != "tool_use":
+                    continue
+
+                result = {"success": False, "reason": "issues"}
+
+                if block.name == "create_booking":
+                    try:
+                        wp_user = store_user(profile_name, sender)
+                        created = create_booking(
+                            booked_by_user=wp_user,
+                            guest_name=block.input.get("name"),
+                            contact_number=block.input.get("contact_number") or sender,
+                            check_in=block.input.get("check_in"),
+                            check_out=block.input.get("check_out"),
+                            adults=block.input.get("adults"),
+                            children=block.input.get("children", 0),
+                            room_names=block.input.get("room_names"),
+                            special_requests=block.input.get("special_requests", ""),
+                            dining_preferences=block.input.get("dining_preferences", ""),
+                            allergies=block.input.get("allergies", ""),
+                        )
+                        if created["success"]:
+                            result = {"success": True, "booking_data": created["booking_data"]}
+                        else:
+                            result = created
+                    except Exception as exc:
+                        logger.exception("create_booking tool failed: %s", exc)
+                        result = {"success": False, "reason": "issues"}
+
+                    _send_text_and_record(sender, get_booking_message(result), headers, url)
+                    message_sent_already = True
+
+                elif block.name == "cancel_booking":
+                    try:
+                        booking = cancel_booking(block.input.get("booking_id"))
+                        result = (
+                            {"success": True, "booking_data": booking}
+                            if booking
+                            else {"success": False, "reason": "Booking not found."}
+                        )
+                    except Exception as exc:
+                        logger.exception("cancel_booking tool failed: %s", exc)
+                        result = {"success": False, "reason": "issues"}
+
+                    _send_text_and_record(sender, get_cancellation_message(result), headers, url)
+                    message_sent_already = True
+
+                elif block.name == "show_booking_info":
+                    try:
+                        booking = get_booking(block.input.get("booking_id"))
+                        result = (
+                            {"success": True, "booking_data": booking}
+                            if booking
+                            else {"success": False, "reason": "Booking not found."}
+                        )
+                    except Exception as exc:
+                        logger.exception("show_booking_info tool failed: %s", exc)
+                        result = {"success": False, "reason": "issues"}
+
+                    _send_text_and_record(sender, get_booking_info_message(result), headers, url)
+                    message_sent_already = True
+
+                elif block.name == "update_booking":
+                    try:
+                        changes = {k: v for k, v in block.input.items() if k != "booking_id" and v is not None}
+                        updated = update_booking(block.input.get("booking_id"), **changes)
+                        if updated is None:
+                            result = {"success": False, "reason": "Booking not found."}
+                        elif updated.get("success") is False:
+                            result = updated
+                        elif "booking_data" in updated:
+                            result = {"success": True, "booking_data": updated["booking_data"]}
+                        else:
+                            result = {"success": True, "booking_data": updated}
+                    except ValueError as exc:
+                        result = {"success": False, "reason": str(exc)}
+                    except Exception as exc:
+                        logger.exception("update_booking tool failed: %s", exc)
+                        result = {"success": False, "reason": "issues"}
+
+                    _send_text_and_record(sender, get_update_message(result), headers, url)
+                    message_sent_already = True
+
+                elif block.name == "show_available_rooms":
+                    check_in = block.input.get("check_in")
+                    check_out = block.input.get("check_out")
+                    try:
+                        result = {
+                            "success": True,
+                            "check_in": check_in,
+                            "check_out": check_out,
+                            "rooms": get_available_rooms(check_in, check_out),
+                        }
+                    except ValueError as exc:
+                        result = {"success": False, "reason": str(exc)}
+                    except Exception as exc:
+                        logger.exception("show_available_rooms tool failed: %s", exc)
+                        result = {"success": False, "reason": "issues"}
+
+                    _send_text_and_record(sender, get_available_rooms_message(result), headers, url)
+                    message_sent_already = True
+
+                elif block.name == "transfer_to_human":
+                    try:
+                        result = {"success": bool(turn_off_auto_bot(sender))}
+                        if not result["success"]:
+                            result["reason"] = "User not found."
+                    except Exception as exc:
+                        logger.exception("transfer_to_human tool failed: %s", exc)
+                        result = {"success": False, "reason": "issues"}
+
+                    if result["success"]:
+                        msg_body = (
+                            "Thank you! We are transferring you to our team. "
+                            "A representative of Dawa Village will reply to you here soon."
+                        )
+                    else:
+                        msg_body = "Sorry, something went wrong and we could not transfer you to our team. Please try again."
+                    _send_text_and_record(sender, msg_body, headers, url)
+                    message_sent_already = True
+
+                elif block.name == "show_gallery":
+                    try:
+                        carousel_payload = villa_pictures_carousel_payload(sender)
+                        msg_body = "[Villa pictures carousel]"
+                        result = {"success": True}
+                        try:
+                            send_whatsapp_message(carousel_payload, headers, url)
+                            process_ai_message.delay({"to": sender, "role": "bot", "content": msg_body})
+                        except Exception as exc:
+                            logger.exception("Failed sending gallery carousel to %s: %s", sender, exc)
+                    except Exception as exc:
+                        logger.exception("show_gallery tool failed: %s", exc)
+                        result = {"success": False, "reason": "issues"}
+                        _send_text_and_record(
+                            sender,
+                            "Sorry, we could not show the pictures right now. Please try again later, or ask to speak with our team.",
+                            headers,
+                            url,
+                        )
+                    message_sent_already = True
+
+                tool_results.append({
+                    "type": "tool_result",
+                    "tool_use_id": block.id,
+                    "content": json.dumps(result, ensure_ascii=False),
+                })
+
+            if tool_results:
+                add_message_raw(sender, "user", tool_results)
+
+            if message_sent_already:
+                return "okay"
+
+            final_response = get_deepseek_response_text(message)
+            if final_response:
+                _send_text_and_record(sender, final_response, headers, url)
+
+    return "okay"
+
+
+@shared_task(bind=True, max_retries=3, default_retry_delay=10)
+def process_ai_message(self, payload: dict):
+    store_message(
+        wp_number=payload.get("to"),
+        role=payload.get("role"),
+        content=payload.get("content"),
+    )
+    return "okay"

@@ -1,0 +1,109 @@
+from rest_framework import serializers
+
+from apps.bookings.serializers import BookingReadSerializer
+
+from .models import WhatsAppMessage, WhatsAppTemplate, WhatsAppUser
+
+
+class WhatsAppUserSerializer(serializers.ModelSerializer):
+    last_message_preview = serializers.CharField(read_only=True, allow_null=True, default=None)
+    last_message_role = serializers.CharField(read_only=True, allow_null=True, default=None)
+    last_message_at = serializers.DateTimeField(read_only=True, allow_null=True, default=None)
+    messages_count = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = WhatsAppUser
+        fields = (
+            "id",
+            "wp_name",
+            "wp_number",
+            "unread_message_count",
+            "auto_bot_reply",
+            "last_user_message_datetime",
+            "last_message_preview",
+            "last_message_role",
+            "last_message_at",
+            "messages_count",
+            "created_at",
+            "updated_at",
+        )
+
+
+class WhatsAppConfigSerializer(serializers.Serializer):
+    business_number = serializers.CharField()
+    graph_version = serializers.CharField()
+    webhook_url = serializers.CharField()
+    credentials_configured = serializers.BooleanField()
+    deepseek_configured = serializers.BooleanField()
+    verify_token_configured = serializers.BooleanField()
+
+
+class WhatsAppMessageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = WhatsAppMessage
+        fields = ("id", "role", "content", "created_at")
+
+
+class WhatsAppTemplateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = WhatsAppTemplate
+        fields = ("id", "template_name", "template_language", "template_parameters", "created_at")
+
+
+class AdminSendMessageSerializer(serializers.Serializer):
+    wp_number = serializers.CharField(max_length=50)
+    message_type = serializers.ChoiceField(choices=["text", "media"])
+    message = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    media_type = serializers.ChoiceField(
+        choices=["image", "video", "audio", "document"],
+        required=False,
+        allow_null=True,
+    )
+    media = serializers.FileField(required=False, allow_null=True)
+
+
+class AutoBotToggleSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["on", "off"])
+
+
+class AutoBotStatusResponseSerializer(serializers.Serializer):
+    wp_number = serializers.CharField()
+    auto_bot_reply = serializers.BooleanField()
+
+
+class LastMessageTimeframeSerializer(serializers.Serializer):
+    wp_number = serializers.CharField()
+    timeframe_minutes = serializers.IntegerField()
+    is_within_timeframe = serializers.BooleanField()
+
+
+class SendTemplateSerializer(serializers.Serializer):
+    wp_number = serializers.CharField(max_length=50)
+    template_name = serializers.CharField(max_length=150)
+    template_language = serializers.CharField(max_length=32)
+    template_parameters = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        default=list,
+    )
+
+
+class GenericSuccessSerializer(serializers.Serializer):
+    success = serializers.BooleanField()
+    message = serializers.CharField()
+    media_url = serializers.CharField(required=False)
+
+
+class DashboardStatsSerializer(serializers.Serializer):
+    rooms_total = serializers.IntegerField()
+    rooms_open = serializers.IntegerField()
+    rooms_paused = serializers.IntegerField()
+    bookings_total = serializers.IntegerField()
+    bookings_open = serializers.IntegerField()
+    bookings_confirmed = serializers.IntegerField()
+    bookings_cancelled = serializers.IntegerField()
+    total_revenue = serializers.DecimalField(max_digits=14, decimal_places=2)
+    whatsapp_contacts = serializers.IntegerField()
+    unread_messages = serializers.IntegerField()
+    upcoming_check_ins = BookingReadSerializer(many=True)
+    recent_bookings = BookingReadSerializer(many=True)

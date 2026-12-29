@@ -1,0 +1,264 @@
+# Dawa Village — Complete API, Field & Edge-Case Reference
+
+**Base URL (Docker):** `http://localhost:3000` (proxies to Django `:8000`)  
+**Direct Backend URL:** `http://localhost:8000`  
+**Interactive Swagger UI:** `/api/docs/`  
+**ReDoc Documentation:** `/api/redoc/`  
+**Raw OpenAPI 3 Schema:** `/api/schema/`
+
+> **Authentication:** All `/api/v1/*` endpoints (except `/api/v1/auth/login/` and `/api/v1/auth/refresh/`) require a JWT Bearer token:  
+> `Authorization: Bearer <access_token>`
+
+---
+
+## 1. Auth API (`/api/v1/auth/`)
+
+### `POST /api/v1/auth/login/`
+Authenticates an owner or admin account and returns JWT tokens plus user info.
+- **Request fields:**
+  - `email` (`string`, required): Account email (case-insensitive).
+  - `password` (`string`, required): Account password.
+- **Response (`200 OK`):**
+  - `access` (`string`): Short-lived access token (2 hours).
+  - `refresh` (`string`): Refresh token (7 days, rotated on use).
+  - `user` (`object`): `{ id, name, email, role ("owner"|"admin"), is_active, created_at, updated_at }`.
+- **Errors:** `401 Unauthorized` if email/password is invalid or account is inactive.
+
+### `POST /api/v1/auth/refresh/`
+Rotates a valid refresh token and returns a fresh `access` + `refresh` pair. Old refresh token is blacklisted.
+- **Request fields:** `refresh` (`string`, required).
+- **Errors:** `401 Unauthorized` if token is expired, invalid, or already blacklisted.
+
+### `POST /api/v1/auth/logout/`
+Blacklists the provided refresh token so it cannot be reused.
+- **Request fields:** `refresh` (`string`, required).
+- **Response (`200 OK`):** `{ "detail": "Logged out successfully." }`.
+
+### `GET /api/v1/auth/me/` & `PATCH /api/v1/auth/me/`
+Read or update **your own** profile (name, email, password). Nobody can edit another admin's account.
+- **Editable fields (`PATCH`):**
+  - `name` (`string`, optional): Display name.
+  - `email` (`string`, optional): New unique email (case-insensitive check).
+  - `current_password` (`string`, **required if changing `password`**): Verified against existing hash.
+  - `password` (`string`, optional): New password (validated by Django password validators).
+- **Behavior:** Changing `name`/`email`/`password` updates only the logged-in user; `role` cannot be changed here.
+- **Errors:** `400 Bad Request` on missing/wrong `current_password`, weak password, or duplicate email.
+
+---
+
+## 2. Admins API (`/api/v1/admins/`)
+
+> **Strict Single-Owner RBAC:** PostgreSQL partial unique constraint (`unique_single_owner`) guarantees strictly **one** `owner` account.
+> - **Owner** can list, create, and **delete** any `admin` (cannot edit anyone, cannot delete self).
+> - **Admin** can list and create new `admin` accounts, and perform all hotel/room/booking/WhatsApp operations, but **cannot delete** any admin (`403 Forbidden`) and **cannot edit** any admin (`405 Method Not Allowed`).
+
+### `GET /api/v1/admins/`
+Lists all owner/admin accounts (paginated). Supports `?search=` (name/email).
+
+### `POST /api/v1/admins/`
+Creates a new `admin` account (`role` is always forced to `"admin"`).
+- **Request fields:**
+  - `name` (`string`, required): Full name.
+  - `email` (`string`, required): Unique email (case-insensitive).
+  - `password` (`string`, required): Password meeting security rules.
+- **Response (`201 Created`):** Created admin object (password is never returned).
+
+### `GET /api/v1/admins/<id>/`
+Returns details of a single admin/owner account.
+
+### `DELETE /api/v1/admins/<id>/`
+- **Owner only:** Permanently deletes the target `admin` account.
+- **Errors:**
+  - `403 Forbidden` if called by an `admin`.
+  - `400 Bad Request` if attempting to delete the `owner` account.
+
+### `PUT` / `PATCH /api/v1/admins/<id>/`
+Intentionally disabled (`405 Method Not Allowed`). Users update their own details only via `PATCH /api/v1/auth/me/`.
+
+---
+
+## 3. Hotel Info API (`/api/v1/hotel/`)
+
+Singleton villa profile (`id=1`). **Any update immediately syncs into the WhatsApp AI concierge system prompt.**
+
+### `GET /api/v1/hotel/` & `PUT/PATCH /api/v1/hotel/`
+- **Fields:**
+  - `villa_name` (`string`, required): Property name shown in dashboard & AI greetings.
+  - `address` (`string`): Physical address in Kampala.
+  - `google_location` (`string`): Google Maps link/string shared by the bot.
+  - `openstreetmap_location` (`string`): OpenStreetMap link/string shared by the bot.
+  - `opening_hours` (`string`): Operating hours text.
+  - `whatsapp_business_number` (`string`): Official WhatsApp Business number (default: `+256 200 904000`). Shown in the WhatsApp Inbox header and injected into the AI prompt.
+  - `about` (`text`): Long description of Dawa Village used by the AI concierge for guest questions.
+  - `social_links` (`string[]`): Array of website/social profile URLs (blank values rejected with `400`).
+  - `updated_at` (`datetime`, read-only): Last update timestamp.
+
+---
+
+## 4. Rooms API (`/api/v1/rooms/`)
+
+Manages suites, pricing, availability (`open` / `paused`), and **multiple photos**.
+
+### `GET /api/v1/rooms/`
+Lists all rooms (paginated).
+- **Query filters:** `?availability_status=open|paused`, `?floor=ground_floor|first_floor`, `?is_bookable=true|false`, `?search=`, `?ordering=`.
+
+### `POST /api/v1/rooms/`
+Creates a new room.
+- **Fields:**
+  - `room_name` (`string`, required, unique case-insensitive): Suite name (e.g., `"Rosemary"`).
+  - `floor` (`string`, required): `"ground_floor"` or `"first_floor"`.
+  - `description` (`string`, optional): Suite amenities and notes.
+  - `price_per_night` (`decimal | null`, optional): Must be `>= 0`. Negative values return `400`.
+  - `max_guests` (`integer`, required): Must be `>= 1`. Used to enforce booking capacity.
+  - `availability_status` (`"open" | "paused"`, optional): Maps directly to `is_bookable`. Pausing hides the room from new bookings and the WhatsApp AI tool enum immediately.
+  - `is_bookable` (`boolean`, optional): Whether the room accepts new bookings.
+  - `is_active` (`boolean`, optional, default `true`): Soft visibility flag.
+  - `images` (`string[]`, optional): Array of photo URLs (supports multiple photos).
+  - `active_bookings_count` (`integer`, read-only): Count of distinct active upcoming bookings locking this room.
+
+### `GET /api/v1/rooms/<id>/` | `PATCH/PUT /api/v1/rooms/<id>/`
+Retrieve or update a single room.
+
+### `PATCH /api/v1/rooms/<id>/availability/`
+Quickly toggles a room between `open` and `paused`.
+- **Request fields:** `availability_status` (`"open" | "paused"`) OR `is_bookable` (`boolean`).
+- **Behavior:** When set to `"paused"`, guests can no longer book this room manually or via WhatsApp AI. Existing bookings remain intact.
+
+### `POST /api/v1/rooms/<id>/upload-image/`
+Uploads **one or multiple** photos (`multipart/form-data`).
+- **Fields:**
+  - `images` (one or more files) OR `image` (single file, backwards-compatible).
+- **Validation:** Only `.jpg`, `.jpeg`, `.png`, `.webp` allowed; **max 5 MB per file**. All files are validated before saving any.
+- **Behavior:** Stores files under `MEDIA_ROOT/room_images/`, appends URLs to `room.images`, and returns the updated room object.
+
+### `POST /api/v1/rooms/<id>/remove-image/`
+Removes a specific photo from a room and deletes the local file from disk if it was uploaded locally (path-traversal safe).
+- **Request fields:** `image_url` (`string`, required).
+- **Errors:** `404 Not Found` if `image_url` is not attached to the room.
+
+### `DELETE /api/v1/rooms/<id>/`
+Deletes a room.
+- **Protection:** Returns `409 Conflict` if the room has any active (non-cancelled) `BookingRoomNight` locks. Cancel/delete those bookings first, or pause the room instead.
+
+---
+
+## 5. Bookings API (`/api/v1/bookings/`)
+
+Manages both WhatsApp AI bookings and manual dashboard bookings. **Double-booking prevention** is enforced atomically inside PostgreSQL via `BookingRoomNight` (`UniqueConstraint(fields=["room", "night"])`).
+
+### `GET /api/v1/bookings/`
+Lists bookings (paginated). Supports `?status=open|confirmed|cancelled`, `?source=whatsapp|manual`, `?search=` (ID, guest name, contact number), `?ordering=`.
+
+### `GET /api/v1/bookings/available-rooms/?check_in=YYYY-MM-DD&check_out=YYYY-MM-DD`
+Returns all `open`, active rooms not locked on any night in `[check_in, check_out)`. Optional `exclude_booking_id` when editing an existing booking.
+- **Validation:** Rejects past `check_in` dates and `check_out <= check_in` with `400`.
+
+### `POST /api/v1/bookings/`
+Creates a manual booking (`source` is automatically `"manual"` and `created_by_admin` is recorded).
+- **Fields:**
+  - `guest_name` (`string`, required): Guest full name.
+  - `contact_number` (`string`, required): Guest phone/WhatsApp number.
+  - `check_in` (`date`, required, `YYYY-MM-DD`): Must not be in the past.
+  - `check_out` (`date`, required, `YYYY-MM-DD`): Must be strictly after `check_in`.
+  - `adults` (`integer`, required): Must be `>= 1`.
+  - `children` (`integer`, optional, default `0`): Must be `>= 0`.
+  - `room_ids` (`int[]`, required): One or more open room IDs (automatically deduplicated).
+  - `special_requests`, `dining_preferences`, `allergies` (`string`, optional).
+  - `status` (`"open" | "confirmed" | "cancelled"`, optional, default `"open"`).
+- **Read-only computed fields:** `id` (8-char uppercase hex), `nights`, `total_price` (`sum(room.price_per_night) * nights`), `room_names`, `rooms`, `source`, `created_at`, `updated_at`.
+- **Edge cases enforced (`400 Bad Request` / conflict):**
+  - Past `check_in` or `check_out <= check_in`
+  - `adults < 1` or `children < 0`
+  - `adults + children > sum(room.max_guests)` (combined room capacity exceeded)
+  - Any selected room is `paused` or missing
+  - Double booking / overlapping night conflict (race-condition safe via PostgreSQL constraint)
+  - Back-to-back stays (guest A checks out on day 2, guest B checks in on day 2) are **allowed**.
+
+### `GET /api/v1/bookings/<id>/` | `PATCH/PUT /api/v1/bookings/<id>/`
+Retrieves or updates a booking. Changing dates, rooms, or status releases old `BookingRoomNight` locks and atomically acquires new ones inside a DB transaction (recalculating `total_price`). Conflicts roll back completely.
+
+### `POST /api/v1/bookings/<id>/cancel/`
+Sets booking `status` to `"cancelled"` and releases all `BookingRoomNight` locks so the rooms become immediately bookable again. **Idempotent** (safe to call on an already-cancelled booking).
+
+### `DELETE /api/v1/bookings/<id>/`
+Permanently deletes the booking and cascades deletion of its `BookingRoomNight` locks.
+
+---
+
+## 6. Dashboard API (`/api/v1/dashboard/`)
+
+### `GET /api/v1/dashboard/stats/`
+Returns live KPI counts (`rooms_total`, `rooms_open`, `rooms_paused`, `bookings_total`, `bookings_open`, `bookings_confirmed`, `bookings_cancelled`, `total_revenue`, `whatsapp_contacts`, `unread_messages`), plus `upcoming_check_ins` (next 6) and `recent_bookings` (latest 8).
+
+---
+
+## 7. WhatsApp & AI Chatbot API (`/api/v1/whatsapp/` & root Meta routes)
+
+### `GET /webhook` & `POST /webhook` (also at `/api/v1/whatsapp/webhook/`)
+Public Meta Cloud API webhook (no JWT required).
+- `GET`: Verifies `hub.mode=subscribe` & `hub.verify_token == VERIFY_TOKEN`, echoes `hub.challenge` (`200`), otherwise `403`.
+- `POST`: Deduplicates message IDs via `ProcessedMessageId`, stores guest contact & message in PostgreSQL, downloads any media, and if `auto_bot_reply=true`, dispatches `process_webhook.delay(data)` to Celery.
+
+### `GET /api/v1/whatsapp/config/`
+Returns safe, non-secret WhatsApp & AI status (used by the `/whatsapp` Inbox UI):
+- `business_number` (`+256 200 904000`)
+- `graph_version` (`v27.0`)
+- `webhook_url` (`https://<PUBLIC_BASE_URL>/webhook`)
+- `credentials_configured` (`boolean`)
+- `deepseek_configured` (`boolean`)
+- `verify_token_configured` (`boolean`)
+
+### `GET /api/v1/whatsapp/contacts/`
+Lists all WhatsApp guest conversations (paginated, searchable by `wp_name` or `wp_number`), ordered by latest activity.
+- **Fields:** `id`, `wp_name`, `wp_number`, `unread_message_count`, `auto_bot_reply`, `last_user_message_datetime`, `last_message_preview`, `last_message_role`, `last_message_at`, `messages_count`.
+
+### `GET /api/v1/whatsapp/contacts/<wp_number>/messages/`
+Returns full chronological message history (`id`, `role` (`"user"|"bot"|"admin"`), `content`, `created_at`) and automatically resets `unread_message_count` to `0`.
+
+### `DELETE /api/v1/whatsapp/contacts/<wp_number>/messages/`
+Clears all stored messages for that contact and resets `unread_message_count` to `0`.
+
+### `GET/POST /api/v1/whatsapp/contacts/<wp_number>/auto-bot/`
+Reads or toggles AI concierge auto-reply for a contact (`POST` body: `{ "action": "on" | "off" }`). Returns `404` if contact doesn't exist.
+
+### `POST /api/v1/whatsapp/send/`
+Sends a WhatsApp message from the staff dashboard (supports `multipart/form-data` for media or JSON for text).
+- **Fields:** `wp_number` (required), `message_type` (`"text"|"media"`), `message`, optional `media_type` (`"image"|"video"|"audio"|"document"`) + `media` file.
+- **Behavior:** Checks Meta Graph API response; on success, stores the message with `role="admin"` and sets `auto_bot_reply=false` so the bot won't interrupt the human staff member. On upstream error, returns `502` (or Graph status code) without storing a fake message.
+
+### `GET /api/v1/whatsapp/contacts/<wp_number>/last-message-timeframe/?timeframe_minutes=5`
+Checks whether the guest sent a message within the specified minutes window (useful for Meta's 24-hour customer-care window).
+
+### `GET/POST /api/v1/whatsapp/templates/` & `POST /api/v1/whatsapp/templates/send/`
+Manages approved WhatsApp message templates and sends parameterized template messages.
+
+### `GET /privacy` & `GET /terms`
+Static legal pages required by Meta App Review.
+
+---
+
+## 8. Edge-Case Coverage Summary
+
+| Area | Edge Case | Status |
+|---|---|---|
+| Auth / RBAC | Strictly 1 owner enforced at DB level (`unique_single_owner`) | Enforced & Tested |
+| Auth / RBAC | Owner cannot edit other admins (`405`) or delete owner (`400`) | Enforced & Tested |
+| Auth / RBAC | Admin cannot delete any admin (`403`) | Enforced & Tested |
+| Auth / RBAC | Password change requires `current_password`; duplicate email rejected | Enforced & Tested |
+| Auth / RBAC | Logout blacklists refresh token; invalid token returns `401` | Enforced & Tested |
+| Rooms | Case-insensitive duplicate name rejected | Enforced & Tested |
+| Rooms | Negative price & `max_guests < 1` rejected | Enforced & Tested |
+| Rooms | Multiple image upload (`images`) with live UI preview & 5 MB / format check | Enforced & Tested |
+| Rooms | Safe local image removal (`remove-image`, path-traversal safe) | Enforced & Tested |
+| Rooms | Delete room with active bookings blocked (`409 Conflict`) | Enforced & Tested |
+| Bookings | Race-condition double booking blocked by PostgreSQL `UniqueConstraint` | Enforced & Tested |
+| Bookings | Past `check_in`, `check_out <= check_in`, `adults < 1`, `children < 0` rejected | Enforced & Tested |
+| Bookings | Guest count exceeding combined room `max_guests` rejected | Enforced & Tested |
+| Bookings | Paused rooms rejected for new bookings & hidden from AI tool enum | Enforced & Tested |
+| Bookings | Back-to-back bookings allowed; cancel is idempotent & frees room nights | Enforced & Tested |
+| WhatsApp | Duplicate webhook `msg_id` ignored via `ProcessedMessageId` | Enforced & Tested |
+| WhatsApp | Invalid verify token returns `403` | Enforced & Tested |
+| WhatsApp | `config` endpoint never exposes secret tokens/keys | Enforced & Tested |
+| WhatsApp | Failed Meta send returns error without storing fake admin message | Enforced & Tested |
+| WhatsApp | Opening chat resets `unread_message_count = 0`; clear history resets unread | Enforced & Tested |

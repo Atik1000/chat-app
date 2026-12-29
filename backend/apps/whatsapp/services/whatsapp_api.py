@@ -1,0 +1,361 @@
+import logging
+import mimetypes
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+from django.conf import settings
+
+logger = logging.getLogger("whatsapp-bot")
+
+ALLOWED_MEDIA = {
+    "image": {
+        "image/jpeg": [".jpg", ".jpeg"],
+        "image/png": [".png"],
+    },
+    "video": {
+        "video/mp4": [".mp4"],
+        "video/3gpp": [".3gp"],
+    },
+    "audio": {
+        "audio/aac": [".aac"],
+        "audio/mpeg": [".mp3"],
+        "audio/mp4": [".m4a"],
+        "audio/ogg": [".ogg"],
+        "audio/amr": [".amr"],
+    },
+    "document": {
+        "application/pdf": [".pdf"],
+        "application/msword": [".doc"],
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
+        "application/vnd.ms-excel": [".xls"],
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
+        "application/vnd.ms-powerpoint": [".ppt"],
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
+        "text/plain": [".txt"],
+    },
+}
+
+
+def whatsapp_messages_url(version: str | None = None) -> str:
+    graph_version = version or settings.WHATSAPP_GRAPH_VERSION
+    return f"https://graph.facebook.com/{graph_version}/{settings.PHONE_NUMBER_ID}/messages"
+
+
+def whatsapp_auth_headers() -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {settings.ACCESS_TOKEN}",
+        "Content-Type": "application/json",
+    }
+
+
+def send_whatsapp_message(payload: dict, headers: dict | None = None, url: str | None = None) -> dict:
+    target_url = url or whatsapp_messages_url()
+    target_headers = headers or whatsapp_auth_headers()
+    with httpx.Client() as client:
+        resp = client.post(target_url, headers=target_headers, json=payload, timeout=30)
+        if not resp.is_success:
+            logger.warning("WhatsApp API error %s: %s", resp.status_code, resp.text)
+            return {
+                "success": False,
+                "status_code": resp.status_code,
+                "response": resp.text,
+            }
+        try:
+            data = resp.json()
+        except Exception:
+            data = {"raw": resp.text}
+        if isinstance(data, dict):
+            data.setdefault("success", True)
+        return data
+
+
+def validate_media_file(media_type: str, filename: str, content_type: str) -> str:
+    if media_type not in ALLOWED_MEDIA:
+        raise ValueError(f"Unsupported media type: {media_type}")
+    allowed_types = ALLOWED_MEDIA[media_type]
+    if content_type not in allowed_types:
+        raise ValueError(f"Unsupported file content type: {content_type}")
+    extension = Path(filename).suffix.lower()
+    if extension not in allowed_types[content_type]:
+        raise ValueError(f"File extension {extension} does not match content type {content_type}")
+    return extension
+
+
+def save_whatsapp_media(uploaded_file, media_type: str) -> str:
+    extension = validate_media_file(
+        media_type=media_type,
+        filename=uploaded_file.name,
+        content_type=uploaded_file.content_type or "",
+    )
+    target_dir = Path(settings.MEDIA_ROOT) / "whatsapp_media"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    filename = f"{uuid4().hex}{extension}"
+    with open(target_dir / filename, "wb") as destination:
+        for chunk in uploaded_file.chunks():
+            destination.write(chunk)
+    return filename
+
+
+def download_whatsapp_media(media_id: str) -> str:
+    target_dir = Path(settings.MEDIA_ROOT) / "whatsapp_media"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    headers = {"Authorization": f"Bearer {settings.ACCESS_TOKEN}"}
+    metadata_url = f"https://graph.facebook.com/{settings.WHATSAPP_GRAPH_VERSION}/{media_id}"
+
+    with httpx.Client(timeout=60) as client:
+        meta_resp = client.get(metadata_url, headers=headers)
+        meta_resp.raise_for_status()
+        meta = meta_resp.json()
+        media_url = meta["url"]
+        mime_type = meta.get("mime_type")
+        extension = mimetypes.guess_extension(mime_type or "") or ".bin"
+        filename = f"{uuid4().hex}{extension}"
+        file_path = target_dir / filename
+
+        with client.stream("GET", media_url, headers=headers, follow_redirects=True) as media_resp:
+            media_resp.raise_for_status()
+            with open(file_path, "wb") as out:
+                for chunk in media_resp.iter_bytes():
+                    out.write(chunk)
+
+    return f"{settings.PUBLIC_BASE_URL}{settings.MEDIA_URL}whatsapp_media/{filename}"
+
+
+def create_media_payload(wp_number: str, media_type: str, media_url: str, caption: str | None = None):
+    text_msg_payload = None
+    media_payload = {
+        "messaging_product": "whatsapp",
+        "recipient_type": "individual",
+        "to": wp_number,
+        "type": media_type,
+        media_type: {"link": media_url},
+    }
+    if caption and media_type in {"image", "video", "document"}:
+        media_payload[media_type]["caption"] = caption
+    elif caption:
+        text_msg_payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": wp_number,
+            "type": "text",
+            "text": {"body": caption.strip()},
+        }
+    return text_msg_payload, media_payload
+
+
+def is_inbound_message_event(data: dict) -> bool:
+    try:
+        value = data.get("entry", [{}])[0].get("changes", [{}])[0].get("value", {})
+    except (IndexError, AttributeError, TypeError):
+        return False
+    return "statuses" not in value
+
+
+def extract_message_fields(msg: dict):
+    msg_type = msg.get("type")
+    list_msg_id = None
+    button_msg_id = None
+    text_body = None
+    media_id = None
+    latitude = None
+    longitude = None
+    media_mime_type = None
+
+    if msg_type == "text":
+        text_body = msg.get("text", {}).get("body")
+    elif msg_type == "interactive":
+        interactive = msg.get("interactive", {})
+        interactive_type = interactive.get("type")
+        if interactive_type == "list_reply":
+            msg_type = "interactive_list_reply"
+            list_reply = interactive.get("list_reply", {})
+            list_msg_id = list_reply.get("id")
+            text_body = list_reply.get("title")
+        elif interactive_type == "button_reply":
+            msg_type = "interactive_button_reply"
+            button_reply = interactive.get("button_reply", {})
+            button_msg_id = button_reply.get("id")
+            text_body = button_reply.get("title")
+    elif msg_type == "interactive_button_reply":
+        button = msg.get("button", {})
+        button_msg_id = button.get("payload")
+        text_body = button.get("text")
+    elif msg_type == "image":
+        image = msg.get("image", {})
+        media_id = image.get("id")
+        text_body = image.get("caption")
+        media_mime_type = image.get("mime_type")
+    elif msg_type == "video":
+        video = msg.get("video", {})
+        media_id = video.get("id")
+        text_body = video.get("caption")
+        media_mime_type = video.get("mime_type")
+    elif msg_type == "document":
+        document = msg.get("document", {})
+        media_id = document.get("id")
+        media_mime_type = document.get("mime_type")
+        text_body = document.get("caption") or document.get("filename")
+    elif msg_type == "audio":
+        audio = msg.get("audio", {})
+        media_id = audio.get("id")
+        media_mime_type = audio.get("mime_type")
+    elif msg_type == "sticker":
+        sticker = msg.get("sticker", {})
+        media_id = sticker.get("id")
+        media_mime_type = sticker.get("mime_type")
+    elif msg_type == "location":
+        location = msg.get("location", {})
+        latitude = location.get("latitude")
+        longitude = location.get("longitude")
+        location_name = location.get("name")
+        location_address = location.get("address")
+        if location_name and location_address:
+            text_body = f"{location_name} - {location_address}"
+        elif location_name:
+            text_body = location_name
+        elif location_address:
+            text_body = location_address
+    elif msg_type == "contacts":
+        contacts = msg.get("contacts", [])
+        if contacts:
+            text_body = contacts[0].get("name", {}).get("formatted_name")
+    elif msg_type == "reaction":
+        reaction = msg.get("reaction", {})
+        text_body = reaction.get("emoji")
+        button_msg_id = reaction.get("message_id")
+    elif msg_type == "button":
+        button_reply = msg.get("button", {})
+        button_msg_id = button_reply.get("payload")
+        text_body = button_reply.get("text")
+
+    return (
+        msg_type,
+        list_msg_id,
+        button_msg_id,
+        text_body,
+        media_id,
+        latitude,
+        longitude,
+        media_mime_type,
+    )
+
+
+def _readable_reason(reason: str) -> str:
+    if not reason or reason.startswith("issues"):
+        reason = "something went wrong with the booking details."
+    reason = reason.replace("check_in", "the check-in date").replace("check_out", "the check-out date")
+    return reason[0].upper() + reason[1:]
+
+
+def get_booking_message(result: dict) -> str:
+    if not result["success"]:
+        reason = _readable_reason(result.get("reason", "issues"))
+        return (
+            f"Sorry, we could not complete your booking. {reason}\n\n"
+            "Please check your details and try again, or ask to speak with our team."
+        )
+
+    booking = result["booking_data"]
+    lines = [
+        "Your booking at Dawa Village is confirmed! ✅",
+        "",
+        f"*Booking ID:* {booking['id']}",
+        f"*Name:* {booking['guest_name']}",
+        f"*Contact:* {booking['contact_number']}",
+        f"*Check-in:* {booking['check_in']}",
+        f"*Check-out:* {booking['check_out']}",
+        f"*Guests:* {booking['adults']} adult(s), {booking['children']} child(ren)",
+        f"*Room(s):* {', '.join(booking['room_names'])}",
+    ]
+    if booking.get("total_price") is not None:
+        lines.append(f"*Total price:* {booking['total_price']}")
+    lines += ["", "Please keep your booking ID. You will need it to view, change or cancel your booking."]
+    return "\n".join(lines)
+
+
+def get_cancellation_message(result: dict) -> str:
+    if not result["success"]:
+        if result.get("reason") == "issues":
+            return "Sorry, something went wrong and we could not cancel your booking. Please try again, or ask to speak with our team."
+        return "Sorry, we could not find a booking with that ID. Please check your booking ID and try again."
+
+    booking = result["booking_data"]
+    return "\n".join([
+        "Your booking at Dawa Village has been cancelled.",
+        "",
+        f"*Booking ID:* {booking['id']}",
+        f"*Name:* {booking['guest_name']}",
+        f"*Check-in:* {booking['check_in']}",
+        f"*Check-out:* {booking['check_out']}",
+        f"*Room(s):* {', '.join(booking['room_names'])}",
+        "",
+        "Would you like to make a new booking, or is there anything else we can help you with?",
+    ])
+
+
+def get_booking_info_message(result: dict, heading: str = "Here are your booking details at Dawa Village:") -> str:
+    if not result["success"]:
+        if result.get("reason") == "issues":
+            return "Sorry, something went wrong and we could not get your booking. Please try again, or ask to speak with our team."
+        return "Sorry, we could not find a booking with that ID. Please check your booking ID and try again."
+
+    booking = result["booking_data"]
+    lines = [
+        heading,
+        "",
+        f"*Booking ID:* {booking['id']}",
+        f"*Status:* {booking['status'].capitalize()}",
+        f"*Name:* {booking['guest_name']}",
+        f"*Contact:* {booking['contact_number']}",
+        f"*Check-in:* {booking['check_in']}",
+        f"*Check-out:* {booking['check_out']}",
+        f"*Guests:* {booking['adults']} adult(s), {booking['children']} child(ren)",
+        f"*Room(s):* {', '.join(booking['room_names'])}",
+    ]
+    for label, field in (
+        ("Special requests", "special_requests"),
+        ("Dining preferences", "dining_preferences"),
+        ("Allergies", "allergies"),
+        ("Total price", "total_price"),
+    ):
+        if booking.get(field):
+            lines.append(f"*{label}:* {booking[field]}")
+
+    if booking["status"] == "cancelled":
+        lines += ["", "Would you like to make a new booking, or is there anything else we can help you with?"]
+    else:
+        lines += ["", "Would you like to change anything in your booking, or is there anything else we can help you with?"]
+    return "\n".join(lines)
+
+
+def get_update_message(result: dict) -> str:
+    if result["success"]:
+        return get_booking_info_message(result, "Your booking at Dawa Village has been updated! ✅")
+    return (
+        f"Sorry, we could not update your booking. {_readable_reason(result.get('reason', 'issues'))}\n\n"
+        "Please check your details and try again, or ask to speak with our team."
+    )
+
+
+def get_available_rooms_message(result: dict) -> str:
+    if not result["success"]:
+        if result.get("reason") == "issues":
+            return "Sorry, something went wrong and we could not check the available rooms. Please try again, or ask to speak with our team."
+        return f"Sorry, we could not check the available rooms. {_readable_reason(result.get('reason', 'issues'))}"
+
+    dates = f"from {result['check_in']} to {result['check_out']}"
+    if not result["rooms"]:
+        return f"Sorry, no rooms are available {dates}. Would you like to try other dates?"
+
+    lines = [f"Available rooms at Dawa Village {dates}:"]
+    for room in result["rooms"]:
+        lines += ["", f"*{room['room_name']}* ({room['floor'].replace('_', ' ')})"]
+        if room.get("description"):
+            lines.append(room["description"])
+        if room.get("max_guests"):
+            lines.append(f"Sleeps up to {room['max_guests']}")
+        if room.get("price_per_night") is not None:
+            lines.append(f"Price per night: {room['price_per_night']}")
+    lines += ["", "Which room(s) would you like to book?"]
+    return "\n".join(lines)

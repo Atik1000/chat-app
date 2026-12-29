@@ -1,0 +1,52 @@
+# Dawa Village — Django REST Framework, PostgreSQL & React Dashboard
+
+Full-stack villa operations dashboard and AI-powered WhatsApp booking concierge for **Dawa Village** (Kampala, Uganda).
+
+## Architecture
+- **`backend/`** — Django 5.2, Django REST Framework, SimpleJWT (with token blacklist rotation), `drf-spectacular` (OpenAPI 3 / Swagger / ReDoc), Celery + Redis, PostgreSQL (`psycopg` 3), Anthropic SDK targeting DeepSeek, Meta WhatsApp Cloud API.
+- **`frontend/`** — React 19, TypeScript, Vite, Tailwind CSS v4, TanStack Query, React Router v7.
+- **`compose.yaml`** — Production multi-service stack (`db`, `redis`, `backend`, `celery`, `frontend`).
+
+## Default Seeded Owner Credentials
+- **Email:** `owner@dawavillage.com` (override with `OWNER_EMAIL`)
+- **Password:** `Owner@12345` (override with `OWNER_PASSWORD`)
+
+> Change these credentials in `.env` and from the **Account** page before deploying to production.
+
+## Quick Start with Docker Compose
+```bash
+cp .env.example .env   # then fill in WhatsApp, DeepSeek, and DB secrets
+docker compose up --build
+```
+- **Dashboard:** http://localhost:3000
+- **API Swagger Docs:** http://localhost:3000/api/docs/ (or http://localhost:8000/api/docs/)
+- **ReDoc:** http://localhost:3000/api/redoc/
+- **OpenAPI Schema:** http://localhost:3000/api/schema/
+- **Meta Webhook:** `https://<your-public-domain>/webhook`
+- **Privacy / Terms:** `/privacy` and `/terms`
+
+## Local Development
+### Backend
+```bash
+cd backend
+.venv/bin/python manage.py migrate
+.venv/bin/python manage.py seed_dawa
+.venv/bin/python manage.py runserver 0.0.0.0:8000
+# In a second terminal (for WhatsApp webhook async jobs):
+.venv/bin/celery -A config worker --loglevel=info
+```
+
+### Frontend
+```bash
+cd frontend
+npm install
+npm run dev   # http://localhost:5173 (proxies /api, /media, /static to :8000)
+```
+
+## Key Features & Role Rules
+- **Single Owner RBAC:** PostgreSQL partial unique constraint (`unique_single_owner`) guarantees exactly one `owner`.
+  - Both **Owner** and **Admins** can manage rooms, bookings, hotel info, and add new admins.
+  - Only the **Owner** can delete admin accounts (and cannot delete the owner account).
+  - Nobody can edit another admin's account; each user edits their own name, email, and password via `PATCH /api/v1/auth/me/`.
+- **Double-Booking Prevention:** `BookingRoomNight` enforces a PostgreSQL unique constraint on `(room, night)` inside atomic transactions.
+- **Dynamic AI Concierge:** Updating hotel profile info or toggling rooms between `open` and `paused` immediately reflects in the WhatsApp chatbot system prompt and available-rooms tool.

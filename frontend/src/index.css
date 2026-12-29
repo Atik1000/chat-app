@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Newsreader", Georgia, serif;
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --color-canvas: #f4f6f4;
+  --color-surface: #ffffff;
+  --color-surface-muted: #edf1ee;
+  --color-border: #dce3de;
+  --color-ink: #17221e;
+  --color-ink-muted: #52625c;
+  --color-brand: #144535;
+  --color-brand-hover: #0f3629;
+  --color-brand-soft: #e6f0ec;
+  --color-herb: #2e7d5b;
+  --color-amber-soft: #fef3c7;
+  --color-amber-ink: #92400e;
+  --color-danger: #b42318;
+  --color-danger-soft: #fee4e2;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    outline-color: var(--color-brand);
+  }
+}
+
+/* Native <dialog> modal scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: 0 24px 64px -16px rgba(20, 42, 34, 0.24);
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}
+
+dialog::backdrop {
+  background: rgba(15, 34, 27, 0.42);
+  backdrop-filter: blur(2px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
