@@ -81,11 +81,13 @@ WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
 DATABASE_URL = os.getenv("DATABASE_URL", "postgres://roni@localhost:5432/dawa_village")
+IS_VERCEL = bool(os.getenv("VERCEL"))
 DATABASES = {
     "default": dj_database_url.parse(
         DATABASE_URL,
-        conn_max_age=60,
+        conn_max_age=0 if IS_VERCEL else 60,
         conn_health_checks=True,
+        ssl_require=IS_VERCEL or os.getenv("DATABASE_SSL_REQUIRE", "false").lower() in {"1", "true", "yes"},
     )
 }
 
