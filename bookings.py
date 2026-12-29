@@ -22,7 +22,7 @@ class DawaBookings(Document):
     dining_preferences = StringField(default="")
     allergies = StringField(default="")
     total_price = Decimal128Field(min_value=0)
-    status = StringField(choices=["confirmed", "cancelled"], default="confirmed")
+    status = StringField(choices=["open", "confirmed", "cancelled"], default="open")
 
     # One "room_id:date" entry per occupied night. The unique index makes MongoDB
     # itself reject double bookings, even when two guests book at the same moment.
