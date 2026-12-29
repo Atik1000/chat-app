@@ -285,5 +285,34 @@ class TransferToHumanToolTest(unittest.TestCase):
         self.assertTrue(saved["success"])
 
 
+class ShowGalleryToolTest(unittest.TestCase):
+    def run_tool(self, send_error=None, **carousel):
+        """Run the webhook; return the WhatsApp payload and the saved tool result."""
+        store = {}
+        block = SimpleNamespace(type="tool_use", id="t1", name="show_gallery", input={})
+        with patch.object(tasks, "get_data", lambda s: store.get(s, {})), \
+                patch.object(tasks, "set_data", store.__setitem__), \
+                patch.object(tasks, "deepseek_client") as client, \
+                patch.object(tasks, "villa_pictures_carousel_payload", **carousel) as payload, \
+                patch.object(tasks, "send_whatsapp_message", side_effect=send_error) as send, \
+                patch.object(tasks.process_ai_message, "delay"):
+            client.messages.create.return_value = SimpleNamespace(content=[block])
+            tasks.process_webhook.run(PAYLOAD)
+        payload.assert_called_once_with("123")
+        send.assert_called_once()
+        return send.call_args.args[0], json.loads(store["123"]["messages"][-1]["content"][0]["content"])
+
+    def test_shown(self):
+        self.assertEqual(self.run_tool(return_value={"type": "interactive"}), ({"type": "interactive"}, {"success": True}))
+
+    def test_no_pictures_still_replies(self):
+        payload, saved = self.run_tool(side_effect=ValueError("Carousel requires at least 2 pictures."))
+        self.assertIn("could not show the pictures", payload["text"]["body"])
+        self.assertFalse(saved["success"])
+
+    def test_failed_send_keeps_tool_result(self):
+        self.assertTrue(self.run_tool(return_value={}, send_error=OSError("offline"))[1]["success"])
+
+
 if __name__ == "__main__":
     unittest.main()

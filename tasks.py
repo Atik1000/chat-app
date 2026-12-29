@@ -3,6 +3,7 @@ from celery_app import celery
 from utils import (send_whatsapp_message, extract_message_fields, get_booking_message, get_cancellation_message,
                    get_booking_info_message, get_update_message, get_available_rooms_message)
 from bookings import create_booking, cancel_booking, get_booking, update_booking, get_available_rooms
+from wp_carousel_msg import villa_pictures_carousel_payload
 from deepseek_utils import (get_ds_function_tools, get_ai_instruction, serialize_content_blocks, get_deepseek_response_text)
 from users_db import (store_user, store_message, get_all_users, turn_on_auto_bot, turn_off_auto_bot, check_auto_bot_status,
                       check_if_last_message_within_timeframe, get_message_history, clear_message_history)
@@ -433,6 +434,35 @@ def process_webhook(self, payload: dict):
                     # marking that a message has already been sent to the user, so we don't send DeepSeek's text response again.
                     message_sent_already = True
 
+                if block.name == "show_gallery":
+                    try:
+                        user_payload = villa_pictures_carousel_payload(sender)
+                        msg_body = "[Villa pictures carousel]"
+                        result = {"success": True}
+                    except Exception as e:
+                        print(f"show_gallery failed: {e!r}")
+                        result = {"success": False, "reason": "issues"}
+                        msg_body = "Sorry, we could not show the pictures right now. Please try again later, or ask to speak with our team."
+                        user_payload = {
+                            "messaging_product": "whatsapp",
+                            "recipient_type": "individual",
+                            "to": sender,
+                            "type": "text",
+                            "text": {
+                                "body": msg_body
+                            }
+                        }
+
+                    # A failed send must not stop the tool result below from being saved: DeepSeek rejects a history without it
+                    try:
+                        send_whatsapp_message(user_payload, headers, url)
+                        process_ai_message.delay({"to": sender, "role": "bot", "content": msg_body})
+                    except Exception as e:
+                        print(f"Sending the gallery message failed: {e!r}")
+
+                    # marking that a message has already been sent to the user, so we don't send DeepSeek's text response again.
+                    message_sent_already = True
+
                 tool_results.append({
                     "type": "tool_result",
                     "tool_use_id": block.id,
@@ -484,7 +514,6 @@ def process_webhook(self, payload: dict):
 @celery.task(bind=True, max_retries=3, default_retry_delay=10)
 def process_ai_message(self, payload: dict):
     print("Processing AI message...")
-    # TODO
 
     store_message( 
         wp_number=payload.get("to"),

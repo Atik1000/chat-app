@@ -22,6 +22,7 @@ from utils import (send_whatsapp_message, is_inbound_message_event, extract_mess
 from message_ids import add_message_id
 from users_db import (store_user, store_message, get_all_users, turn_on_auto_bot, turn_off_auto_bot, check_auto_bot_status,
                       check_if_last_message_within_timeframe, get_message_history, clear_message_history)
+from db_templates import get_all_templates
 from tasks import process_webhook
 
 logging.basicConfig(level=logging.INFO)
@@ -343,3 +344,302 @@ async def receive(request: Request):
     except Exception as e:
         logger.exception("Error processing webhook: %s", str(e))
         return PlainTextResponse(content="okay", status_code=500)
+
+
+## Other rorutes
+## Send Admin message to user
+@app.post("/admin/whatsapp/send")
+async def admin_send_whatsapp(
+    wp_number: str = Form(...),
+    message_type: str = Form(...),
+    message: str | None = Form(None),
+    media_type: str | None = Form(None),
+    media: UploadFile | None = File(None),
+):
+    """
+    message_type:
+        text
+        media
+    """
+
+    if message_type == "text":
+
+        if not message:
+            raise HTTPException(
+                status_code=400,
+                detail="Message is required."
+            )
+
+        # Send text through WhatsApp Cloud API
+        # await send_whatsapp_text(wp_number, message)
+        # Send through WhatsApp Cloud API
+        url = f"https://graph.facebook.com/v26.0/{PHONE_NUMBER_ID}/messages"
+        headers = {
+            "Authorization": f"Bearer {ACCESS_TOKEN}",
+            "Content-Type": "application/json",
+        }
+        payload = {
+            "messaging_product": "whatsapp",
+            "to": wp_number,
+            "type": "text",
+            "text": {"body": message.strip()}
+        }
+        send_whatsapp_message(payload, headers, url)
+
+        # Store admin message
+        store_message(
+            wp_number=wp_number,
+            role="admin",
+            content=message
+        )
+
+        return {
+            "success": True,
+            "message": "Text message sent successfully."
+        }
+
+    elif message_type == "media":
+
+        if not media:
+            raise HTTPException(
+                status_code=400,
+                detail="Media file is required."
+            )
+
+        if not media_type:
+            raise HTTPException(
+                status_code=400,
+                detail="media_type is required."
+            )
+
+        filename = save_whatsapp_media(
+            file=media,
+            media_type=media_type
+        )
+
+        # Public URL
+        base_url = os.getenv("PUBLIC_BASE_URL")
+
+        if not base_url:
+            raise HTTPException(
+                status_code=500,
+                detail="PUBLIC_BASE_URL is not configured."
+            )
+
+        media_url = (
+            f"{base_url.rstrip('/')}"
+            f"/static/whatsapp_media/{filename}"
+        )
+
+        # Send through WhatsApp Cloud API
+        url = f"https://graph.facebook.com/v26.0/{PHONE_NUMBER_ID}/messages"
+        headers = {
+            "Authorization": f"Bearer {ACCESS_TOKEN}",
+            "Content-Type": "application/json",
+        }
+        
+
+        text_msg_payload , media_payload = create_media_payload(wp_number, media_type, media_url, caption=message)
+
+        if text_msg_payload:
+            # Send text message first
+            send_whatsapp_message(text_msg_payload, headers, url)
+
+        if media_payload:
+            send_whatsapp_message(media_payload, headers, url)
+
+        history_content = media_url
+
+        if message:
+            history_content = f"{message}\n{media_url}"
+
+        store_message(
+            wp_number=wp_number,
+            role="admin",
+            content=history_content
+        )
+
+        return {
+            "success": True,
+            "message": "Media message sent successfully.",
+            "media_url": media_url
+        }
+
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="message_type must be 'text' or 'media'."
+        )
+
+
+## Get all whatsapp contacts from the database
+@app.get("/get_all_contacts")
+async def get_all_contacts(request: Request):
+    all_users = get_all_users()
+    return all_users
+
+
+## Turn off or On auto bot reply for a user
+@app.post("/turn_off_on_auto_bot")
+async def turn_off_on_auto_bot(request: Request):
+    data = await request.json()
+    wp_number = data.get("wp_number")
+    action = data.get("action")  # "on" or "off"
+
+    if action.lower() == "on":
+        turn_on_auto_bot(wp_number)
+    elif action.lower() == "off":
+        turn_off_auto_bot(wp_number)
+
+    return "okay"
+
+
+## Check auto bot status
+@app.get("/check_auto_bot_status")
+async def check_auto_bot_status_endpoint(request: Request):
+    data = await request.json()
+    wp_number = data.get("wp_number")
+
+    status = check_auto_bot_status(wp_number)
+
+    if status is None:
+        return {
+            "success": False,
+            "message": "User not found."
+        }
+
+    return {
+        "success": True,
+        "auto_bot_reply_status": status
+    }
+
+## Check if last message was sent within a certain timeframe
+@app.get("/check_last_message_timeframe")
+async def check_last_message_timeframe_endpoint(request: Request):
+    data = await request.json()
+    wp_number = data.get("wp_number")
+    timeframe_minutes = data.get("timeframe_minutes", 5)  # default to 5 minutes if not provided
+
+    is_within_timeframe = check_if_last_message_within_timeframe(wp_number, timeframe_minutes)
+
+    if is_within_timeframe is None:
+        return {
+            "success": False,
+            "message": "User not found."
+        }
+
+    return {
+        "success": True,
+        "is_within_timeframe": is_within_timeframe
+    }
+
+
+## Get message history of a user
+@app.get("/get_message_history")
+async def get_message_history_endpoint(request: Request):
+    data = await request.json()
+    wp_number = data.get("wp_number")
+
+    message_history = get_message_history(wp_number)
+
+    if message_history is None:
+        return {
+            "success": False,
+            "message": "User not found."
+        }
+
+    return {
+        "success": True,
+        "message_history": message_history
+    }
+
+
+## Clear message history of a user
+@app.post("/clear_message_history")
+async def clear_message_history_endpoint(request: Request):
+    data = await request.json()
+    wp_number = data.get("wp_number")
+
+    cleared = clear_message_history(wp_number)
+
+    if not cleared:
+        return {
+            "success": False,
+            "message": "User not found."
+        }
+
+    return {
+        "success": True,
+        "message": "Message history cleared."
+    }
+
+
+## Get all WhatsApp templates
+@app.get("/get_all_templates")
+async def get_all_templates_endpoint(request: Request):
+    templates = get_all_templates()
+    return templates
+
+## Send template message to a user
+@app.post("/send_template_message")
+async def send_template_message_endpoint(request: Request):
+    data = await request.json()
+    wp_number = data.get("wp_number")
+    template_name = data.get("template_name")
+    template_language = data.get("template_language")
+    template_parameters = data.get("template_parameters", [])
+
+    if not wp_number or not template_name or not template_language:
+        raise HTTPException(
+            status_code=400,
+            detail="wp_number, template_name, and template_language are required."
+        )
+
+    # Construct the payload for the WhatsApp Cloud API
+    payload = {
+        "messaging_product": "whatsapp",
+        "recipient_type": "individual",
+        "to": wp_number,
+        "type": "template",
+        "template": {
+            "name": template_name,
+            "language": {
+                "code": template_language
+            },
+            "components": [
+                {
+                    "type": "body",
+                    "parameters": [
+                        {"type": "text", "text": param} for param in template_parameters
+                    ]
+                }
+            ]
+        }
+    }
+
+    url = f"https://graph.facebook.com/v27.0/{PHONE_NUMBER_ID}/messages"
+    headers = {
+        "Authorization": f"Bearer {ACCESS_TOKEN}",
+        "Content-Type": "application/json",
+    }
+
+    response = send_whatsapp_message(payload, headers, url)
+
+    if not response.get("success", True):
+        raise HTTPException(
+            status_code=response.get("status_code", 500),
+            detail=response.get("response", "Failed to send template message.")
+        )
+
+    # Store the sent template message in the database
+    store_message(
+        wp_number=wp_number,
+        role="admin",
+        content=f"Template: {template_name}, Parameters: {template_parameters}"
+    )
+
+    return {
+        "success": True,
+        "message": "Template message sent successfully.",
+        "response": response
+    }
