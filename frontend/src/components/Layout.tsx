@@ -4,9 +4,11 @@ import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   BarChart3,
   BedDouble,
+  Bell,
   BookOpen,
   Building2,
   CalendarCheck2,
+  CalendarDays,
   FileText,
   LayoutDashboard,
   LogOut,
@@ -18,13 +20,15 @@ import {
 } from "lucide-react";
 import { apiRequest } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
-import type { DashboardStats } from "../types";
+import type { UnreadCounts } from "../types";
 import { RoleBadge } from "./StatusBadge";
 
 const NAV_ITEMS = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
   { to: "/rooms", label: "Rooms", icon: BedDouble },
   { to: "/bookings", label: "Bookings", icon: CalendarCheck2 },
+  { to: "/calendar", label: "Calendar", icon: CalendarDays },
+  { to: "/notifications", label: "Notifications", icon: Bell },
   { to: "/reports", label: "Reports", icon: BarChart3 },
   { to: "/whatsapp", label: "Chats", icon: MessageCircle },
   { to: "/templates", label: "Templates", icon: FileText },
@@ -37,12 +41,18 @@ export function Layout() {
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const { data: stats } = useQuery({
-    queryKey: ["dashboard-stats"],
-    queryFn: () => apiRequest<DashboardStats>("/api/v1/dashboard/stats/"),
+  const { data: counts } = useQuery({
+    queryKey: ["unread-counts"],
+    queryFn: () => apiRequest<UnreadCounts>("/api/v1/whatsapp/total-unread-messages/"),
     refetchInterval: 15_000,
   });
-  const unread = stats?.unread_messages ?? 0;
+  const badges: Record<string, { count: number; label: string }> = {
+    "/whatsapp": { count: counts?.total_unread_messages ?? 0, label: "unread messages" },
+    "/notifications": {
+      count: counts?.unread_booking_notifications ?? 0,
+      label: "unread notifications",
+    },
+  };
 
   const handleLogout = async () => {
     await logout();
@@ -90,12 +100,12 @@ export function Layout() {
           >
             <Icon className="h-4 w-4 shrink-0" />
             {label}
-            {to === "/whatsapp" && unread > 0 && (
+            {badges[to]?.count > 0 && (
               <span
-                aria-label={`${unread} unread messages`}
+                aria-label={`${badges[to].count} ${badges[to].label}`}
                 className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--color-brand)] px-1.5 text-[11px] font-semibold tabular-nums text-white"
               >
-                {unread > 99 ? "99+" : unread}
+                {badges[to].count > 99 ? "99+" : badges[to].count}
               </span>
             )}
           </NavLink>

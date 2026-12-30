@@ -188,3 +188,86 @@ export interface LastMessageTimeframe {
   timeframe_minutes: number;
   is_within_timeframe: boolean;
 }
+
+export interface UnreadCounts {
+  total_unread_messages: number;
+  contacts_with_unread: number;
+  unread_booking_notifications: number;
+}
+
+export interface BookingNotification {
+  id: number;
+  booking_id: string | null;
+  event_type: string;
+  title: string;
+  message: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface ActiveStays {
+  today: string;
+  in_house_count: number;
+  checking_in_today_count: number;
+  checking_out_today_count: number;
+  upcoming_count: number;
+  pending_confirmation_count: number;
+  in_house_stays: Booking[];
+  checking_in_today: Booking[];
+  checking_out_today: Booking[];
+  pending_stays: Booking[];
+}
+
+export interface CalendarDay {
+  date: string;
+  state: "booked" | "pending" | "available" | "paused";
+  booking_id: string | null;
+  guest_name: string | null;
+}
+
+export interface BookingCalendar {
+  today: string;
+  summary: {
+    confirmed_bookings: number;
+    pending_bookings: number;
+    available_room_nights: number;
+    occupancy_rate: number;
+  };
+  rooms: { room_id: number; room_name: string; floor: Floor; days: CalendarDay[] }[];
+}
+
+export type RoomLiveStatus = "available" | "occupied" | "pending_occupied" | "paused";
+
+export interface RoomStay {
+  booking_id: string;
+  guest_name: string;
+  check_in: string;
+  check_out: string;
+  total_nights: number;
+  stay_day_number: number;
+}
+
+export interface AvailabilityBoardRoom extends Room {
+  live_status: RoomLiveStatus;
+  available_from: string | null;
+  free_until: string | null;
+  current_stay: RoomStay | null;
+  is_available_for_requested_dates: boolean;
+  unavailable_reason: "paused" | "date_conflict" | null;
+  conflicting_bookings: RoomStay[];
+}
+
+export interface AvailabilityBoard {
+  today: string;
+  requested_check_in: string | null;
+  requested_check_out: string | null;
+  requested_nights: number | null;
+  summary: {
+    rooms_total: number;
+    rooms_paused: number;
+    rooms_occupied_today: number;
+    rooms_available_today: number;
+    rooms_available_for_requested_dates: number;
+  };
+  rooms: AvailabilityBoardRoom[];
+}

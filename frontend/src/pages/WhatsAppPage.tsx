@@ -164,6 +164,7 @@ export function WhatsAppPage() {
   useEffect(() => {
     if (!selectedNumber) return;
     queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
+    queryClient.invalidateQueries({ queryKey: ["unread-counts"] });
   }, [selectedNumber, messages.length, queryClient]);
 
   useEffect(() => {

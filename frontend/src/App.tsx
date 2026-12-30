@@ -5,9 +5,11 @@ import { Layout } from "./components/Layout";
 import { AdminsPage } from "./pages/AdminsPage";
 import { BookingDetailPage } from "./pages/BookingDetailPage";
 import { BookingsPage } from "./pages/BookingsPage";
+import { CalendarPage } from "./pages/CalendarPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { HotelInfoPage } from "./pages/HotelInfoPage";
 import { LoginPage } from "./pages/LoginPage";
+import { NotificationsPage } from "./pages/NotificationsPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { RoomDetailPage } from "./pages/RoomDetailPage";
@@ -49,6 +51,8 @@ export function App() {
               <Route path="/rooms/:id" element={<RoomDetailPage />} />
               <Route path="/bookings" element={<BookingsPage />} />
               <Route path="/bookings/:id" element={<BookingDetailPage />} />
+              <Route path="/calendar" element={<CalendarPage />} />
+              <Route path="/notifications" element={<NotificationsPage />} />
               <Route path="/reports" element={<ReportsPage />} />
               <Route path="/whatsapp" element={<WhatsAppPage />} />
               <Route path="/templates" element={<TemplatesPage />} />

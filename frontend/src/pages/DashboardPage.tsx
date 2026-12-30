@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { BedDouble, CalendarCheck2, DollarSign, MessageCircle, Plus } from "lucide-react";
 import { apiRequest } from "../api/client";
 import type { DashboardStats } from "../types";
+import { RoomAvailabilityBoard } from "../components/RoomAvailabilityBoard";
 import { BookingSourceBadge, BookingStatusBadge } from "../components/StatusBadge";
 
 export function DashboardPage() {
@@ -114,6 +115,8 @@ export function DashboardPage() {
           </div>
         </Link>
       </div>
+
+      <RoomAvailabilityBoard />
 
       {/* Upcoming check-ins */}
       <section className="rounded-xl border border-[var(--color-border)] bg-white">
