@@ -298,7 +298,17 @@ class WhatsAppConfigView(APIView):
         })
 
 
-@extend_schema(tags=["WhatsApp"])
+@extend_schema(
+    tags=["WhatsApp"],
+    parameters=[
+        OpenApiParameter(
+            "unread_only",
+            bool,
+            required=False,
+            description="Filter to contacts that currently have unread_message_count > 0.",
+        ),
+    ],
+)
 class WhatsAppContactListView(generics.ListAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = WhatsAppUserSerializer
