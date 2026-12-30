@@ -27,10 +27,13 @@
 - **`apps/hotel` (Basic Hotel Info):**
   - Cached singleton `HotelProfile` (`id=1`) with instant cache invalidation: `villa_name`, `address`, `google_location`, `openstreetmap_location`, `opening_hours`, `whatsapp_business_number` (`+256 200 904000`), `about`, and multiple `social_links`.
   - `seed_dawa` management command seeds the default Owner (`owner@dawavillage.com` / `Owner@12345`), villa info with 17 social links, and all 6 suites (`Aloe`, `Ginger`, `Lemongrass`, `Lavender`, `Mint`, `Rosemary`) with room photos.
-- **`apps/rooms` (Rooms, Multi-Photo Gallery & Active Stay Annotations):**
+- **`apps/rooms` (Rooms, Multi-Photo Gallery & Live Stay / Free-Date Timeline):**
   - Full CRUD via `RoomViewSet`, `open`/`paused` availability toggle (`PATCH /api/v1/rooms/<id>/availability/`), and `409 Conflict` protection when attempting to delete a room with active bookings.
   - Multi-image upload (`POST /api/v1/rooms/<id>/upload-image/`, `.jpg/.jpeg/.png/.webp`, max 5 MB per file) and safe local image removal (`POST /api/v1/rooms/<id>/remove-image/`).
-  - Single-query `RoomQuerySet.with_active_stats()` annotating `active_bookings_count` and `is_occupied_today` using `Africa/Kampala` local date (`timezone.localdate()`).
+  - **Complete Live Room Availability & Stay Timeline (Zero N+1):** `RoomQuerySet.with_availability_schedule()` and `GET /api/v1/rooms/availability/` (also embedded in Home `GET /api/v1/dashboard/stats/` as `room_availability`) return for every room:
+    - `live_status` (`available` | `occupied` | `pending_occupied` | `paused`), `is_occupied_today`, `is_free_today`
+    - Exact booking date (`booked_at`, `booked_date`), stay start (`check_in`), departure date (`check_out`), stay duration (`total_nights`, `nights_stayed`, `stay_day_number`, `nights_remaining`) on `current_stay`, `checking_out_today`, `next_booking`, and `upcoming_bookings`
+    - Contiguous-chain free window calculation (`available_from`, `next_unoccupied_date`, `free_until`, `free_nights_window`) plus requested-range conflict evaluation (`?check_in=&check_out=&nights=`) and SQL filters (`?live_status=`, `?is_occupied_today=`, `?available_on=YYYY-MM-DD`).
 - **`apps/bookings` (Bookings, Calendar View, Active Stays & Notifications):**
   - **Atomic Double-Booking Prevention:** `BookingRoomNight` (`UniqueConstraint(fields=["room", "night"])`) inside `@transaction.atomic` blocks race-condition double bookings at the database level while allowing back-to-back check-out/check-in on the same date.
   - **Calendar Occupancy API (`GET /api/v1/bookings/calendar/`):** Generates a full room-by-date timeline and daily summary in **2 SQL queries** (cached), distinguishing `booked` (confirmed), `pending` (`open`), `available`, and `paused` room-nights alongside check-in/check-out markers.
@@ -71,7 +74,7 @@
 - **Test & Check Results:**
   - `manage.py check` → **0 issues**
   - `manage.py spectacular --validate --fail-on-warn` → **0 warnings, 0 errors**
-  - `manage.py test -v 2` → **29/29 tests PASSED** (covering RBAC, multithreaded double-booking locks, calendar occupancy, active stays, notifications, template messages, unread counters, conversation/Redis reset, N+1 constant-query assertions, `0-query` cache hits, and ReDoc schema).
+  - `manage.py test -v 2` → **30/30 tests PASSED** (covering RBAC, multithreaded double-booking locks, room stay duration & back-to-back `available_from`/`free_until` timelines, calendar occupancy, active stays, notifications, template messages, unread counters, conversation/Redis reset, N+1 constant-query assertions, `0-query` cache hits, and ReDoc schema).
 
 ---
 

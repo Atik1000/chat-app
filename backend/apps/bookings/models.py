@@ -14,7 +14,7 @@ class BookingQuerySet(models.QuerySet):
         from apps.rooms.models import Room
 
         return self.select_related("booked_by_user", "created_by_admin").prefetch_related(
-            Prefetch("rooms", queryset=Room.objects.with_active_stats().order_by("id"))
+            Prefetch("rooms", queryset=Room.objects.with_availability_schedule().order_by("id"))
         )
 
 

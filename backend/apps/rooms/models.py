@@ -1,6 +1,6 @@
 from django.core.validators import MinValueValidator
 from django.db import models
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q
 from django.utils import timezone
 
 from config.cache_utils import bump_cache_version
@@ -23,6 +23,23 @@ class RoomQuerySet(models.QuerySet):
                     night=today,
                 )
             ),
+        )
+
+    def with_availability_schedule(self):
+        from apps.bookings.models import Booking
+
+        today = timezone.localdate()
+        active_bookings_qs = (
+            Booking.objects.exclude(status=Booking.Status.CANCELLED)
+            .filter(check_out__gte=today)
+            .order_by("check_in", "created_at", "id")
+        )
+        return self.with_active_stats().prefetch_related(
+            Prefetch(
+                "bookings",
+                queryset=active_bookings_qs,
+                to_attr="prefetched_active_bookings",
+            )
         )
 
 

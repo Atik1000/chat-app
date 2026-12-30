@@ -571,17 +571,35 @@ class DashboardStatsView(APIView):
 
     @extend_schema(tags=["Dashboard"], responses={200: DashboardStatsSerializer})
     def get(self, request):
+        from apps.rooms.serializers import RoomSerializer, build_room_availability_snapshot
+
         today = timezone.localdate()
         cache_key = build_cache_key(("rooms", "bookings", "whatsapp"), "dashboard_stats", today.isoformat())
         cached = cached_get(cache_key)
         if cached is not None:
             return Response(cached)
 
-        room_agg = Room.objects.filter(is_active=True).aggregate(
-            rooms_total=Count("id"),
-            rooms_open=Count("id", filter=Q(is_bookable=True)),
-            rooms_paused=Count("id", filter=Q(is_bookable=False)),
+        active_rooms = list(
+            Room.objects.with_availability_schedule()
+            .filter(is_active=True)
+            .order_by("id")
         )
+        rooms_total = len(active_rooms)
+        rooms_open = 0
+        rooms_paused = 0
+        rooms_occupied_today = 0
+        rooms_available_today = 0
+
+        for rm in active_rooms:
+            snap = build_room_availability_snapshot(rm, today=today)
+            if rm.is_bookable:
+                rooms_open += 1
+            else:
+                rooms_paused += 1
+            if snap["is_occupied_today"]:
+                rooms_occupied_today += 1
+            if snap["is_free_today"]:
+                rooms_available_today += 1
 
         booking_agg = Booking.objects.aggregate(
             bookings_total=Count("id"),
@@ -591,6 +609,14 @@ class DashboardStatsView(APIView):
             in_house_stays=Count(
                 "id",
                 filter=~Q(status=Booking.Status.CANCELLED) & Q(check_in__lte=today, check_out__gt=today),
+            ),
+            checking_in_today_count=Count(
+                "id",
+                filter=~Q(status=Booking.Status.CANCELLED) & Q(check_in=today),
+            ),
+            checking_out_today_count=Count(
+                "id",
+                filter=~Q(status=Booking.Status.CANCELLED) & Q(check_out=today),
             ),
             total_revenue=Coalesce(
                 Sum("total_price", filter=~Q(status=Booking.Status.CANCELLED)),
@@ -615,18 +641,23 @@ class DashboardStatsView(APIView):
         )
 
         data = {
-            "rooms_total": room_agg["rooms_total"] or 0,
-            "rooms_open": room_agg["rooms_open"] or 0,
-            "rooms_paused": room_agg["rooms_paused"] or 0,
+            "rooms_total": rooms_total,
+            "rooms_open": rooms_open,
+            "rooms_paused": rooms_paused,
+            "rooms_occupied_today": rooms_occupied_today,
+            "rooms_available_today": rooms_available_today,
             "bookings_total": booking_agg["bookings_total"] or 0,
             "bookings_open": booking_agg["bookings_open"] or 0,
             "bookings_confirmed": booking_agg["bookings_confirmed"] or 0,
             "bookings_cancelled": booking_agg["bookings_cancelled"] or 0,
             "in_house_stays": booking_agg["in_house_stays"] or 0,
+            "checking_in_today_count": booking_agg["checking_in_today_count"] or 0,
+            "checking_out_today_count": booking_agg["checking_out_today_count"] or 0,
             "unread_booking_notifications": get_unread_booking_notifications_count(),
             "total_revenue": booking_agg["total_revenue"] or Decimal("0.00"),
             "whatsapp_contacts": wa_agg["whatsapp_contacts"] or 0,
             "unread_messages": int(wa_agg["unread_messages"] or 0),
+            "room_availability": RoomSerializer(active_rooms, many=True).data,
             "upcoming_check_ins": BookingReadSerializer(upcoming, many=True).data,
             "recent_bookings": BookingReadSerializer(recent, many=True).data,
         }

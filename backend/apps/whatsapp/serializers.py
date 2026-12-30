@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from apps.bookings.serializers import BookingReadSerializer
+from apps.rooms.serializers import RoomSerializer
 
 from .models import WhatsAppMessage, WhatsAppTemplate, WhatsAppUser
 
@@ -154,15 +155,20 @@ class DashboardStatsSerializer(serializers.Serializer):
     rooms_total = serializers.IntegerField()
     rooms_open = serializers.IntegerField()
     rooms_paused = serializers.IntegerField()
+    rooms_occupied_today = serializers.IntegerField()
+    rooms_available_today = serializers.IntegerField()
     bookings_total = serializers.IntegerField()
     bookings_open = serializers.IntegerField()
     bookings_confirmed = serializers.IntegerField()
     bookings_cancelled = serializers.IntegerField()
     in_house_stays = serializers.IntegerField()
+    checking_in_today_count = serializers.IntegerField()
+    checking_out_today_count = serializers.IntegerField()
     unread_booking_notifications = serializers.IntegerField()
     total_revenue = serializers.DecimalField(max_digits=14, decimal_places=2)
     whatsapp_contacts = serializers.IntegerField()
     unread_messages = serializers.IntegerField()
+    room_availability = RoomSerializer(many=True)
     upcoming_check_ins = BookingReadSerializer(many=True)
     recent_bookings = BookingReadSerializer(many=True)
 

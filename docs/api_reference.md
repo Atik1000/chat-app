@@ -99,15 +99,20 @@ Singleton villa profile (`id=1`). **Any update immediately syncs into the WhatsA
 
 ## 4. Rooms API (`/api/v1/rooms/`)
 
-Manages suites, pricing, availability (`open` / `paused`), and **multiple photos**.
+Manages suites, pricing, availability (`open` / `paused`), **live stay timelines & exact free-date windows**, and **multiple photos**.
 
 ### `GET /api/v1/rooms/`
-Lists all rooms (paginated).
-- **Query filters:** `?availability_status=open|paused`, `?floor=ground_floor|first_floor`, `?is_bookable=true|false`, `?search=`, `?ordering=`.
+Lists all rooms (paginated) with complete live occupancy, current stay duration, departure date, and next free date in **2 SQL queries** (zero N+1).
+- **Query filters:**
+  - `?availability_status=open|paused`
+  - `?live_status=available|occupied|pending_occupied|paused`
+  - `?is_occupied_today=true|false`
+  - `?available_on=YYYY-MM-DD` (returns open rooms free on that specific night)
+  - `?floor=ground_floor|first_floor`, `?is_bookable=true|false`, `?search=`, `?ordering=`.
 
 ### `POST /api/v1/rooms/`
 Creates a new room.
-- **Fields:**
+- **Editable fields:**
   - `room_name` (`string`, required, unique case-insensitive): Suite name (e.g., `"Rosemary"`).
   - `floor` (`string`, required): `"ground_floor"` or `"first_floor"`.
   - `description` (`string`, optional): Suite amenities and notes.
@@ -117,8 +122,29 @@ Creates a new room.
   - `is_bookable` (`boolean`, optional): Whether the room accepts new bookings.
   - `is_active` (`boolean`, optional, default `true`): Soft visibility flag.
   - `images` (`string[]`, optional): Array of photo URLs (supports multiple photos).
-  - `active_bookings_count` (`integer`, read-only): Count of distinct non-cancelled bookings occupying nights `>= today` (`Africa/Kampala` local date).
-  - `is_occupied_today` (`boolean`, read-only): Whether this room has an active non-cancelled guest stay tonight (`Africa/Kampala` local date).
+- **Read-only live availability & stay timeline fields (returned on every Room object):**
+  - `live_status` (`"available" | "occupied" | "pending_occupied" | "paused"`): Real-time operational status for tonight (`Africa/Kampala`).
+  - `active_bookings_count` (`integer`): Count of distinct non-cancelled bookings occupying nights `>= today`.
+  - `is_occupied_today` (`boolean`): Whether this room has an active non-cancelled guest stay tonight.
+  - `is_free_today` (`boolean`): `true` when `is_bookable=true` and `is_occupied_today=false`.
+  - `available_from` (`YYYY-MM-DD | null`): Exact date from which the room is free for a new check-in (`today` if free tonight; automatically walks contiguous back-to-back bookings so if Guest A leaves Jan 4 and Guest B already booked Jan 4–7, `available_from` is `"2027-01-07"`; `null` if room is `paused`).
+  - `next_unoccupied_date` (`YYYY-MM-DD`): Exact date when contiguous occupied nights end (even if room is `paused`).
+  - `free_until` (`YYYY-MM-DD | null`): Next upcoming booking's `check_in` after `available_from` (`null` if free indefinitely or `paused`).
+  - `free_nights_window` (`integer | null`): Number of consecutive free nights between `available_from` and `free_until` (`null` if open-ended or `paused`).
+  - `current_stay` (`object | null`): Present when occupied tonight:
+    - `booking_id`, `guest_name`, `contact_number`, `status`, `is_pending`, `source`
+    - `booked_at` (ISO local timestamp when booked) & `booked_date` (`YYYY-MM-DD` date when booked)
+    - `check_in` (`YYYY-MM-DD` stay start) & `check_out` (`YYYY-MM-DD` departure date)
+    - `total_nights` (total stay length), `nights_stayed` (nights completed so far), `stay_day_number` (current day of stay, e.g. Day 3 of 4), `nights_remaining` (nights left until departure)
+    - `adults`, `children`
+  - `checking_out_today` (`object | null`): Guest stay whose `check_out == today` (departing this morning).
+  - `next_booking` (`object | null`): Next upcoming reservation starting after `today` (includes `starts_in_days`, `booked_at`, `booked_date`, `check_in`, `check_out`, `total_nights`).
+  - `upcoming_bookings` (`object[]`): Up to 6 chronological active/upcoming stays on this room.
+
+### `GET /api/v1/rooms/availability/?check_in=YYYY-MM-DD&check_out=YYYY-MM-DD&nights=&floor=&live_status=`
+Dedicated cached Room Availability Board endpoint:
+- Returns `today`, `requested_check_in`, `requested_check_out`, `requested_nights`, `summary` (`rooms_total`, `rooms_open`, `rooms_paused`, `rooms_occupied_today`, `rooms_confirmed_today`, `rooms_pending_today`, `rooms_available_today`, `rooms_checking_in_today`, `rooms_checking_out_today`, `rooms_available_for_requested_dates`), and `rooms[]`.
+- Each item in `rooms[]` includes all `Room` timeline fields plus `is_available_for_requested_dates` (`boolean`), `unavailable_reason` (`"paused" | "date_conflict" | null`), and `conflicting_bookings` (`RoomStaySummary[]`).
 
 ### `GET /api/v1/rooms/<id>/` | `PATCH/PUT /api/v1/rooms/<id>/`
 Retrieve or update a single room.
@@ -224,7 +250,10 @@ In-app booking activity notifications (`booking_created`, `booking_updated`, `bo
 ## 6. Dashboard API (`/api/v1/dashboard/`)
 
 ### `GET /api/v1/dashboard/stats/`
-Returns live KPI counts (`rooms_total`, `rooms_open`, `rooms_paused`, `bookings_total`, `bookings_open`, `bookings_confirmed`, `bookings_cancelled`, `total_revenue`, `whatsapp_contacts`, `unread_messages`), plus `upcoming_check_ins` (next 6) and `recent_bookings` (latest 8).
+Returns cached Home dashboard KPIs plus the complete **per-room live availability board**:
+- Counts: `rooms_total`, `rooms_open`, `rooms_paused`, `rooms_occupied_today`, `rooms_available_today`, `bookings_total`, `bookings_open`, `bookings_confirmed`, `bookings_cancelled`, `in_house_stays`, `checking_in_today_count`, `checking_out_today_count`, `unread_booking_notifications`, `total_revenue`, `whatsapp_contacts`, `unread_messages`.
+- `room_availability`: Full array of active rooms with `live_status`, `available_from`, `free_until`, `free_nights_window`, `current_stay` (`booked_date`, `check_in`, `check_out`, `total_nights`, `nights_stayed`, `nights_remaining`), `checking_out_today`, `next_booking`, and `upcoming_bookings`.
+- `upcoming_check_ins` (next 6) and `recent_bookings` (latest 8).
 
 ### `GET /api/v1/dashboard/reports/?days=30|90|365|all`
 Returns analytics and income report data for the selected time window:
