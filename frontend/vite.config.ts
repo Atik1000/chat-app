@@ -2,7 +2,7 @@ import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-const HOSTED_API = "https://dawa-village-dashboard.vercel.app";
+const HOSTED_API = "https://api.dawavillage.com";
 
 export default defineConfig(({ mode }) => {
   // Set API_PROXY_TARGET=http://127.0.0.1:8000 in frontend/.env.local to use a local backend.

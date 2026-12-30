@@ -14,6 +14,7 @@ import {
   Phone,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Trash2,
@@ -29,6 +30,7 @@ import {
   type Attachment,
 } from "../api/whatsapp";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { EmojiPicker } from "../components/EmojiPicker";
 import { SendTemplateModal } from "../components/SendTemplateModal";
 import type {
   LastMessageTimeframe,
@@ -97,6 +99,8 @@ export function WhatsAppPage() {
   const [selectedNumber, setSelectedNumber] = useState<string | null>(searchParams.get("contact"));
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [templateMode, setTemplateMode] = useState<"new" | "reply" | null>(null);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const messageInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [draft, setDraft] = useState("");
   const [sendError, setSendError] = useState("");
@@ -255,6 +259,36 @@ export function WhatsAppPage() {
       setSendError(err instanceof Error ? err.message : "Could not clear chat history.");
     },
   });
+
+  const resetMutation = useMutation({
+    mutationFn: (wpNumber: string) =>
+      apiRequest(`/api/v1/whatsapp/contacts/${encodeURIComponent(wpNumber)}/reset/`, {
+        method: "POST",
+        body: JSON.stringify({ clear_messages: true, reset_auto_bot: true }),
+      }),
+    onSuccess: (_, wpNumber) => {
+      setResetConfirmOpen(false);
+      setSendError("");
+      queryClient.invalidateQueries({ queryKey: ["whatsapp-messages", wpNumber] });
+      queryClient.invalidateQueries({ queryKey: ["whatsapp-contacts"] });
+    },
+    onError: (err) => {
+      setResetConfirmOpen(false);
+      setSendError(err instanceof Error ? err.message : "Could not reset this chat.");
+    },
+  });
+
+  const insertEmoji = (emoji: string) => {
+    const input = messageInputRef.current;
+    const start = input?.selectionStart ?? draft.length;
+    const end = input?.selectionEnd ?? start;
+    setDraft(draft.slice(0, start) + emoji + draft.slice(end));
+    // Wait for React to update the value before moving the cursor past the emoji.
+    requestAnimationFrame(() => {
+      input?.focus();
+      input?.setSelectionRange(start + emoji.length, start + emoji.length);
+    });
+  };
 
   const handleSend = (e: FormEvent) => {
     e.preventDefault();
@@ -546,6 +580,15 @@ export function WhatsAppPage() {
                   )}
                   <button
                     type="button"
+                    onClick={() => setResetConfirmOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-border)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[var(--color-surface-muted)]"
+                    title="Start over with the AI concierge"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Reset
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setClearConfirmOpen(true)}
                     className="inline-flex items-center gap-1 rounded-lg border border-[var(--color-border)] px-2.5 py-1.5 text-xs font-medium text-[var(--color-danger)] hover:bg-[var(--color-danger-soft)]"
                     title="Clear chat history"
@@ -680,7 +723,9 @@ export function WhatsAppPage() {
                     >
                       <Paperclip className="h-4 w-4" />
                     </button>
+                    <EmojiPicker onPick={insertEmoji} />
                     <input
+                      ref={messageInputRef}
                       type="text"
                       aria-label="Message"
                       value={draft}
@@ -716,6 +761,19 @@ export function WhatsAppPage() {
         onSent={(wpNumber) => {
           setTemplateMode(null);
           if (wpNumber !== selectedNumber) selectContact(wpNumber);
+        }}
+      />
+
+      <ConfirmDialog
+        open={resetConfirmOpen}
+        title="Reset this chat"
+        message={`This permanently deletes all messages with ${selectedContact?.wp_name || selectedNumber}, clears the AI concierge's memory of them, and turns auto-bot back on.`}
+        confirmLabel="Reset chat"
+        destructive
+        loading={resetMutation.isPending}
+        onClose={() => setResetConfirmOpen(false)}
+        onConfirm={() => {
+          if (selectedNumber) resetMutation.mutate(selectedNumber);
         }}
       />
 

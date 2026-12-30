@@ -42,7 +42,7 @@ cd frontend
 npm install
 npm run dev   # http://localhost:5173 (proxies /api to the hosted API)
 ```
-The dev server uses the live API at https://dawa-village-dashboard.vercel.app, so changes and WhatsApp messages are real.
+The dev server uses the live API at https://api.dawavillage.com, so changes and WhatsApp messages are real.
 To use a local backend, set `API_PROXY_TARGET=http://127.0.0.1:8000` in `frontend/.env.local`.
 
 ## Deploy the Dashboard to a Server

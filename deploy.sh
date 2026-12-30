@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 HOST="${HOST:?Set HOST=<server ip> in deploy.env}"
 SSH_USER="${SSH_USER:-root}"
 PORT="${PORT:-4000}"
-API_HOST="${API_HOST:-dawa-village-api.vercel.app}"
+API_HOST="${API_HOST:-api.dawavillage.com}"
 NAME=dawa-dashboard
 APP_DIR="/opt/$NAME"
 
@@ -77,7 +77,14 @@ echo "==> Starting on port $PORT"
 remote "
   set -e
   cd $APP_DIR
-  if command -v docker >/dev/null; then
+  # Stay on the web server used by the first deploy, even if Docker is installed later.
+  if [ -e /etc/nginx/conf.d/$NAME.conf ] || ! command -v docker >/dev/null; then MODE=nginx; else MODE=docker; fi
+  # HTTPS settings may have been added to the config on the server (certbot does this).
+  # Keep that file and only update the API address in it.
+  if [ -f nginx.conf ] && grep -q ssl_certificate nginx.conf; then
+    sed 's/set \\\$api .*;/set \\\$api $API_HOST;/' nginx.conf > nginx.conf.new
+  fi
+  if [ \$MODE = docker ]; then
     docker pull -q nginx:1.27-alpine >/dev/null
     docker run --rm -e NGINX_ENTRYPOINT_QUIET_LOGS=1 -v $APP_DIR/nginx.conf.new:/etc/nginx/conf.d/default.conf:ro nginx:1.27-alpine nginx -t -q
   fi
@@ -85,15 +92,19 @@ remote "
   [ ! -d dist ] || mv dist dist.prev
   mv dist.new dist
   chmod -R a+rX dist
+  [ ! -f nginx.conf ] || cp nginx.conf nginx.conf.prev
   mv nginx.conf.new nginx.conf
-  if command -v docker >/dev/null; then
+  if [ \$MODE = docker ]; then
     docker rm -f $NAME >/dev/null 2>&1 || true
     docker run -d --name $NAME --restart unless-stopped -p $PORT:$PORT \
       -v $APP_DIR:$APP_DIR:ro -v $APP_DIR/nginx.conf:/etc/nginx/conf.d/default.conf:ro \
       nginx:1.27-alpine >/dev/null
   else
     ln -sf $APP_DIR/nginx.conf /etc/nginx/conf.d/$NAME.conf
-    nginx -t -q || { rm -f /etc/nginx/conf.d/$NAME.conf; exit 1; }
+    nginx -t -q || {
+      if [ -f nginx.conf.prev ]; then mv nginx.conf.prev nginx.conf; else rm -f /etc/nginx/conf.d/$NAME.conf; fi
+      echo 'The new nginx config was rejected, so the previous one was kept.'; exit 1
+    }
     systemctl reload nginx
   fi
   for i in 1 2 3 4 5 6 7 8 9 10; do
