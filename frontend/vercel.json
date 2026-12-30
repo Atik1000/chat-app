@@ -1,12 +1,12 @@
 {
   "rewrites": [
     {
-      "source": "/api/:path*",
-      "destination": "https://dawa-village-api.vercel.app/api/:path*"
+      "source": "/api/(.*)",
+      "destination": "https://dawa-village-api.vercel.app/api/$1"
     },
     {
-      "source": "/static/:path*",
-      "destination": "https://dawa-village-api.vercel.app/static/:path*"
+      "source": "/static/(.*)",
+      "destination": "https://dawa-village-api.vercel.app/static/$1"
     },
     {
       "source": "/privacy",
