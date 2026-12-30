@@ -40,8 +40,11 @@ cd backend
 ```bash
 cd frontend
 npm install
-npm run dev   # http://localhost:5173 (proxies /api, /media, /static to :8000)
+npm run dev   # http://localhost:5173 (proxies /api to the hosted API)
 ```
+The dev server uses the live API at https://dawa-village-dashboard.vercel.app, so changes and WhatsApp messages are real.
+To use a local backend, set `API_PROXY_TARGET=http://127.0.0.1:8000` in `frontend/.env.local`.
+
 ## Deploy the Dashboard to a Server
 Create `deploy.env` in the repo root with `HOST=<server ip>`, then run `./deploy.sh`. It builds the frontend and serves it on port 4000, using the hosted API.
 Optional settings: `SSH_USER` (root), `PORT` (4000), `API_HOST`. The server needs Docker or nginx. Do not put passwords in this file.

@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   Bot,
   BotOff,
+  CheckCheck,
   CheckCircle2,
   Clock,
   FileText,
@@ -99,6 +100,7 @@ export function WhatsAppPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [draft, setDraft] = useState("");
   const [sendError, setSendError] = useState("");
+  const [pageError, setPageError] = useState("");
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
@@ -226,6 +228,18 @@ export function WhatsAppPage() {
     },
   });
 
+  const markAllReadMutation = useMutation({
+    mutationFn: () => apiRequest("/api/v1/whatsapp/contacts/mark-all-read/", { method: "POST" }),
+    onSuccess: () => {
+      setPageError("");
+      queryClient.invalidateQueries({ queryKey: ["whatsapp-contacts"] });
+      queryClient.invalidateQueries({ queryKey: ["unread-counts"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
+    },
+    onError: (err) =>
+      setPageError(err instanceof Error ? err.message : "Could not mark the chats as read."),
+  });
+
   const clearHistoryMutation = useMutation({
     mutationFn: (wpNumber: string) =>
       apiRequest(`/api/v1/whatsapp/contacts/${encodeURIComponent(wpNumber)}/messages/`, {
@@ -306,6 +320,17 @@ export function WhatsAppPage() {
             <RefreshCw className={`h-3.5 w-3.5 ${fetchingContacts || fetchingMessages ? "animate-spin" : ""}`} />
             Refresh
           </button>
+          {contacts.some((c) => c.unread_message_count > 0) && (
+            <button
+              type="button"
+              disabled={markAllReadMutation.isPending}
+              onClick={() => markAllReadMutation.mutate()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--color-ink)] hover:bg-[var(--color-surface-muted)] disabled:opacity-60"
+            >
+              <CheckCheck className="h-3.5 w-3.5" />
+              Mark all read
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setTemplateMode("new")}
@@ -316,6 +341,12 @@ export function WhatsAppPage() {
           </button>
         </div>
       </div>
+
+      {pageError && (
+        <div role="alert" className="rounded-lg bg-[var(--color-danger-soft)] px-4 py-3 text-sm text-[var(--color-danger)]">
+          {pageError}
+        </div>
+      )}
 
       {/* Split-pane Inbox */}
       <div className="grid h-[calc(100vh-14.5rem)] min-h-[520px] grid-cols-1 overflow-hidden rounded-xl border border-[var(--color-border)] bg-white md:grid-cols-[320px_1fr]">

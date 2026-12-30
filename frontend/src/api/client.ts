@@ -32,7 +32,8 @@ export class ApiError extends Error {
 
 function extractErrorMessage(data: unknown, fallback: string): string {
   if (!data) return fallback;
-  if (typeof data === "string") return data;
+  // Server crashes and proxies answer with an HTML page, which is not a readable message.
+  if (typeof data === "string") return data.trimStart().startsWith("<") ? fallback : data;
   if (typeof data === "object") {
     const obj = data as Record<string, unknown>;
     if (typeof obj.detail === "string") return obj.detail;
@@ -120,7 +121,13 @@ export async function apiRequest<T>(
   }
 
   if (!res.ok) {
-    throw new ApiError(extractErrorMessage(data, `Request failed (${res.status})`), res.status, data);
+    const fallback =
+      res.status === 413
+        ? "This file is too large for the server. Choose a smaller one."
+        : res.status >= 500
+          ? `The server could not complete this request (${res.status}). Please try again later.`
+          : `Request failed (${res.status})`;
+    throw new ApiError(extractErrorMessage(data, fallback), res.status, data);
   }
   return data as T;
 }
