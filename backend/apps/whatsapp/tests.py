@@ -4,14 +4,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.core.cache import cache
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import AdminUser
 from apps.whatsapp import tasks
-from apps.whatsapp.models import WhatsAppUser
-from apps.whatsapp.services import carousel
+from apps.whatsapp.models import WhatsAppMessage, WhatsAppUser
+from apps.whatsapp.services import carousel, whatsapp_api
 
 INPUT = {
     "name": "Ann",
@@ -292,3 +295,198 @@ class WhatsAppBotAndWebhookTests(APITestCase):
         body = csv_resp.content.decode("utf-8")
         self.assertIn("Report Guest", body)
         self.assertIn("300.00", body)
+
+    def test_send_template_message_normalization_validation_and_compat_route(self):
+        cache.clear()
+        self.client.force_authenticate(user=self.admin)
+
+        # Invalid phone number returns clean 400 (no UnboundLocalError)
+        bad_num = self.client.post(
+            "/send_template_message",
+            {
+                "wp_number": "00-invalid",
+                "template_name": "hello_world",
+                "template_language": "en_US",
+            },
+            format="json",
+        )
+        self.assertEqual(bad_num.status_code, status.HTTP_400_BAD_REQUEST)
+
+        sent_payloads = []
+        with patch(
+            "apps.whatsapp.views.send_whatsapp_message",
+            side_effect=lambda p, h, u: sent_payloads.append(p) or {"success": True, "messages": [{"id": "wamid.1"}]},
+        ):
+            # 0-parameter template via /send_template_message compatibility route
+            ok_zero = self.client.post(
+                "/send_template_message",
+                {
+                    "wp_number": "+256 (700) 888-999",
+                    "template_name": "hello_world",
+                    "template_language": "en_US",
+                    "template_parameters": [],
+                },
+                format="json",
+            )
+            self.assertEqual(ok_zero.status_code, status.HTTP_200_OK)
+            self.assertEqual(ok_zero.data["wp_number"], "256700888999")
+            self.assertNotIn("components", sent_payloads[0]["template"])
+
+            # Parameterized template via /api/v1/whatsapp/send-template-message/
+            ok_params = self.client.post(
+                "/api/v1/whatsapp/send-template-message/",
+                {
+                    "wp_number": "+256 700 888 999",
+                    "template_name": "intro_mark",
+                    "template_language": "en",
+                    "template_parameters": ["Timothy"],
+                },
+                format="json",
+            )
+            self.assertEqual(ok_params.status_code, status.HTTP_200_OK)
+            self.assertEqual(
+                sent_payloads[1]["template"]["components"][0]["parameters"],
+                [{"type": "text", "text": "Timothy"}],
+            )
+
+        # Auto-created contact and stored both outbound template messages
+        contact = WhatsAppUser.objects.get(wp_number="256700888999")
+        self.assertFalse(contact.auto_bot_reply)
+        self.assertEqual(contact.messages.count(), 2)
+
+    def test_incoming_messages_unread_counts_mark_read_and_full_reset(self):
+        cache.clear()
+        self.client.force_authenticate(user=self.admin)
+
+        # Multi-message webhook batch processes ALL inbound messages
+        batched_payload = {
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "contacts": [{"wa_id": "256701112233", "profile": {"name": "Grace"}}],
+                                "messages": [
+                                    {"id": "wamid.b1", "from": "256701112233", "type": "text", "text": {"body": "Hi there"}},
+                                    {"id": "wamid.b2", "from": "256701112233", "type": "text", "text": {"body": "Need 2 rooms"}},
+                                ],
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+        with patch("apps.whatsapp.views.process_webhook.delay") as mock_delay:
+            wh_resp = self.client.post("/webhook", batched_payload, format="json")
+            self.assertEqual(wh_resp.status_code, 200)
+            self.assertEqual(mock_delay.call_count, 2)
+
+        # Second contact with 1 unread message
+        from apps.whatsapp.services.repository import store_message, store_user
+
+        store_user("David", "256709998877")
+        store_message("256709998877", "user", "Is Mint free?")
+
+        # /total_unread_messages and /api/v1/whatsapp/total-unread-messages/ return 3 unread across 2 contacts
+        for path in ("/total_unread_messages", "/api/v1/whatsapp/total-unread-messages/"):
+            unread = self.client.get(path)
+            self.assertEqual(unread.status_code, status.HTTP_200_OK)
+            self.assertEqual(unread.data["total_unread_messages"], 3)
+            self.assertEqual(unread.data["contacts_with_unread"], 2)
+
+        # Incoming messages feed uses select_related('user') (constant query count, no N+1)
+        with CaptureQueriesContext(connection) as feed_queries:
+            incoming = self.client.get("/api/v1/whatsapp/incoming-messages/?unread_only=true")
+        self.assertEqual(incoming.status_code, status.HTTP_200_OK)
+        self.assertEqual(incoming.data["count"], 3)
+        self.assertLessEqual(len(feed_queries), 3)
+
+        # Silent polling with ?mark_read=false preserves unread count
+        peek = self.client.get("/api/v1/whatsapp/contacts/256701112233/messages/?mark_read=false")
+        self.assertEqual(peek.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(peek.data), 2)
+        self.assertEqual(WhatsAppUser.objects.get(wp_number="256701112233").unread_message_count, 2)
+
+        # Explicit mark-read resets that contact's unread counter and invalidates cache
+        mr = self.client.post("/api/v1/whatsapp/contacts/256701112233/mark-read/")
+        self.assertEqual(mr.status_code, status.HTTP_200_OK)
+        self.assertEqual(mr.data["unread_message_count"], 0)
+        self.assertEqual(self.client.get("/total_unread_messages").data["total_unread_messages"], 1)
+
+        # Full conversation reset clears messages, clears Redis AI context, resets unread=0, and re-enables auto_bot
+        WhatsAppUser.objects.filter(wp_number="256709998877").update(auto_bot_reply=False)
+        with patch("apps.whatsapp.services.repository.clear_redis_conversation", return_value=True) as mock_redis_clr:
+            rst = self.client.post(
+                "/api/v1/whatsapp/contacts/256709998877/reset/",
+                {"clear_messages": True, "reset_auto_bot": True},
+                format="json",
+            )
+            self.assertEqual(rst.status_code, status.HTTP_200_OK)
+            mock_redis_clr.assert_called_once_with("256709998877")
+            self.assertEqual(rst.data["unread_message_count"], 0)
+            self.assertTrue(rst.data["auto_bot_reply"])
+            self.assertEqual(rst.data["messages_deleted"], 1)
+            self.assertEqual(self.client.get("/total_unread_messages").data["total_unread_messages"], 0)
+            self.assertEqual(WhatsAppMessage.objects.filter(user__wp_number="256709998877").count(), 0)
+
+    @override_settings(
+        BOOKING_NOTIFY_NUMBER="+256 700 999 000",
+        BOOKING_NOTIFY_TEMPLATE_NAME="dawa_booking_notification",
+    )
+    def test_whatsapp_booking_notification_and_nights_resolution(self):
+        store = {}
+        nights_input = {
+            "name": "Ann",
+            "check_in": "2030-01-01",
+            "nights": 2,
+            "adults": 2,
+            "children": 0,
+            "room_names": ["Mint"],
+        }
+        block = SimpleNamespace(type="tool_use", id="t1", name="create_booking", input=nights_input)
+        fake_client = SimpleNamespace(
+            messages=SimpleNamespace(create=lambda **_: SimpleNamespace(content=[block]))
+        )
+        notify_payloads = []
+        with patch.object(tasks, "get_data", lambda s: store.get(s, {})), \
+                patch.object(tasks, "set_data", store.__setitem__), \
+                patch.object(tasks, "get_deepseek_client", return_value=fake_client), \
+                patch.object(tasks, "create_booking", return_value=BOOKED) as mock_create, \
+                patch.object(tasks, "send_whatsapp_message", return_value={"success": True}), \
+                patch.object(
+                    whatsapp_api,
+                    "send_whatsapp_message",
+                    side_effect=lambda p, h=None, u=None: notify_payloads.append(p) or {"success": True},
+                ), \
+                patch.object(tasks.process_ai_message, "delay"):
+            tasks.process_webhook.run(PAYLOAD)
+
+        # nights=2 resolved check_out="2030-01-03"
+        self.assertEqual(mock_create.call_args.kwargs["check_out"], "2030-01-03")
+        self.assertEqual(len(notify_payloads), 1)
+        self.assertEqual(notify_payloads[0]["to"], "256700999000")
+        self.assertEqual(notify_payloads[0]["template"]["name"], "dawa_booking_notification")
+        self.assertEqual(
+            [p["text"] for p in notify_payloads[0]["template"]["components"][0]["parameters"]],
+            ["Ann", "123", "2030-01-01", "2030-01-03", "2", "0", "Mint"],
+        )
+
+    def test_redoc_swagger_and_openapi_schema_endpoints(self):
+        redoc = self.client.get("/api/redoc/")
+        swagger = self.client.get("/api/docs/")
+        schema = self.client.get("/api/schema/")
+        self.assertEqual(redoc.status_code, status.HTTP_200_OK)
+        self.assertIn("redoc", redoc.content.decode("utf-8").lower())
+        self.assertEqual(swagger.status_code, status.HTTP_200_OK)
+        self.assertEqual(schema.status_code, status.HTTP_200_OK)
+        body = schema.content.decode("utf-8")
+        for expected_path in (
+            "/api/v1/bookings/calendar/",
+            "/api/v1/bookings/active-stays/",
+            "/api/v1/bookings/notifications/",
+            "/api/v1/whatsapp/incoming-messages/",
+            "/api/v1/whatsapp/total-unread-messages/",
+            "/send_template_message",
+            "/total_unread_messages",
+        ):
+            self.assertIn(expected_path, body)

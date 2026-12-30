@@ -45,7 +45,15 @@ def get_ds_function_tools() -> list[dict]:
                         "description": "Contact number. Leave out to use their current WhatsApp number.",
                     },
                     "check_in": {"type": "string", "description": "Check-in date in YYYY-MM-DD format."},
-                    "check_out": {"type": "string", "description": "Check-out date in YYYY-MM-DD format."},
+                    "check_out": {
+                        "type": "string",
+                        "description": "Check-out date in YYYY-MM-DD format (optional if 'nights' is provided).",
+                    },
+                    "nights": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Number of nights to stay (used when check_out is omitted).",
+                    },
                     "adults": {"type": "integer", "minimum": 1, "description": "Number of adults."},
                     "children": {"type": "integer", "minimum": 0, "description": "Number of children."},
                     "room_names": {
@@ -58,7 +66,7 @@ def get_ds_function_tools() -> list[dict]:
                     "dining_preferences": {"type": "string"},
                     "allergies": {"type": "string"},
                 },
-                "required": ["name", "check_in", "check_out", "adults", "children", "room_names"],
+                "required": ["name", "check_in", "adults", "children", "room_names"],
             },
         },
         {
@@ -71,9 +79,17 @@ def get_ds_function_tools() -> list[dict]:
                 "type": "object",
                 "properties": {
                     "check_in": {"type": "string", "description": "Check-in date in YYYY-MM-DD format."},
-                    "check_out": {"type": "string", "description": "Check-out date in YYYY-MM-DD format."},
+                    "check_out": {
+                        "type": "string",
+                        "description": "Check-out date in YYYY-MM-DD format (optional if 'nights' is provided).",
+                    },
+                    "nights": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "Number of nights to stay (used when check_out is omitted).",
+                    },
                 },
-                "required": ["check_in", "check_out"],
+                "required": ["check_in"],
             },
         },
         {
@@ -257,7 +273,7 @@ Current date & time (Africa/Kampala): {current_local_dt}
 
 # Booking Flow
 1. Ask for guest name and contact number (mention they can use their current WhatsApp number).
-2. Ask for check-in and check-out dates (YYYY-MM-DD).
+2. Ask for check-in date (YYYY-MM-DD) and either their check-out date OR the number of nights they would like to stay (mention they can provide either check-out date or number of nights, not both).
 3. Ask for number of adults and children.
 4. Execute show_available_rooms for those dates before asking which room(s) to book.
 5. Ask for optional special requests, dining preferences, and allergies/dietary restrictions.

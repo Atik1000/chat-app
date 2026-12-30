@@ -1,4 +1,5 @@
 import os
+import sys
 from datetime import timedelta
 from pathlib import Path
 
@@ -181,8 +182,31 @@ SPECTACULAR_SETTINGS = {
     ],
 }
 
-# Celery / Redis
+# Celery / Redis / Caching
 REDIS_URL = os.getenv("REDIS_URL", "redis://127.0.0.1:6379/1")
+IS_TESTING = "test" in sys.argv or "pytest" in sys.modules
+USE_REDIS_CACHE = (
+    os.getenv("USE_REDIS_CACHE", "false").lower() in {"1", "true", "yes"}
+    or (bool(os.getenv("REDIS_URL")) and not IS_VERCEL and not IS_TESTING)
+)
+if USE_REDIS_CACHE:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": os.getenv("CACHE_REDIS_URL", REDIS_URL),
+            "KEY_PREFIX": "dawa",
+            "TIMEOUT": 60,
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "dawa-village-cache",
+            "TIMEOUT": 60,
+        }
+    }
+
 CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", REDIS_URL)
 CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", REDIS_URL)
 CELERY_ACCEPT_CONTENT = ["json"]
@@ -205,6 +229,11 @@ ANTHROPIC_BASE_URL = os.getenv("ANTHROPIC_BASE_URL", "https://api.deepseek.com/a
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
 DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash").strip()
 WHATSAPP_GRAPH_VERSION = os.getenv("WHATSAPP_GRAPH_VERSION", "v27.0").strip()
+BOOKING_NOTIFY_NUMBER = os.getenv("BOOKING_NOTIFY_NUMBER", "").strip()
+BOOKING_NOTIFY_TEMPLATE_NAME = os.getenv(
+    "BOOKING_NOTIFY_TEMPLATE_NAME",
+    "dawa_booking_notification",
+).strip()
 
 # Production security hardening when DEBUG is False
 if not DEBUG:

@@ -1,4 +1,4 @@
-from datetime import date
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
@@ -15,6 +15,7 @@ class RoomSerializer(serializers.ModelSerializer):
         required=False,
     )
     active_bookings_count = serializers.SerializerMethodField()
+    is_occupied_today = serializers.SerializerMethodField()
 
     class Meta:
         model = Room
@@ -30,23 +31,31 @@ class RoomSerializer(serializers.ModelSerializer):
             "availability_status",
             "is_active",
             "active_bookings_count",
+            "is_occupied_today",
             "created_at",
             "updated_at",
         )
-        read_only_fields = ("id", "active_bookings_count", "created_at", "updated_at")
+        read_only_fields = ("id", "active_bookings_count", "is_occupied_today", "created_at", "updated_at")
 
     @extend_schema_field(serializers.IntegerField())
     def get_active_bookings_count(self, obj: Room) -> int:
         # Use annotated value if present to avoid N+1 queries
         annotated = getattr(obj, "active_bookings_count", None)
         if annotated is not None:
-            return annotated
+            return int(annotated)
         return (
-            obj.occupied_nights.filter(night__gte=date.today())
+            obj.occupied_nights.filter(night__gte=timezone.localdate())
             .values("booking_id")
             .distinct()
             .count()
         )
+
+    @extend_schema_field(serializers.BooleanField())
+    def get_is_occupied_today(self, obj: Room) -> bool:
+        annotated = getattr(obj, "is_occupied_today", None)
+        if annotated is not None:
+            return bool(annotated)
+        return obj.occupied_nights.filter(night=timezone.localdate()).exists()
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

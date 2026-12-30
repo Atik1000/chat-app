@@ -1,5 +1,6 @@
 import json
 import logging
+from datetime import date, timedelta
 
 import anthropic
 import redis
@@ -33,6 +34,7 @@ from apps.whatsapp.services.whatsapp_api import (
     get_booking_message,
     get_cancellation_message,
     get_update_message,
+    send_dawa_booking_notification,
     send_whatsapp_message,
     whatsapp_auth_headers,
     whatsapp_messages_url,
@@ -92,6 +94,18 @@ def add_message_raw(sender: str, role: str, content):
     messages.append({"role": role, "content": content})
     data["messages"] = messages
     set_data(sender, data)
+
+
+def _resolve_checkout_date(check_in_raw, check_out_raw, nights_raw) -> str | None:
+    if check_out_raw:
+        return str(check_out_raw).strip()
+    if check_in_raw and nights_raw is not None:
+        ci = date.fromisoformat(str(check_in_raw).strip())
+        nights_int = int(nights_raw)
+        if nights_int < 1:
+            raise ValueError("nights must be at least 1.")
+        return (ci + timedelta(days=nights_int)).isoformat()
+    return None
 
 
 def _send_text_and_record(sender: str, msg_body: str, headers: dict, url: str):
@@ -165,12 +179,17 @@ def process_webhook(self, payload: dict):
                 if block.name == "create_booking":
                     try:
                         wp_user = store_user(profile_name, sender)
+                        resolved_check_out = _resolve_checkout_date(
+                            block.input.get("check_in"),
+                            block.input.get("check_out"),
+                            block.input.get("nights"),
+                        )
                         created = create_booking(
                             booked_by_user=wp_user,
                             guest_name=block.input.get("name"),
                             contact_number=block.input.get("contact_number") or sender,
                             check_in=block.input.get("check_in"),
-                            check_out=block.input.get("check_out"),
+                            check_out=resolved_check_out,
                             adults=block.input.get("adults"),
                             children=block.input.get("children", 0),
                             room_names=block.input.get("room_names"),
@@ -187,6 +206,28 @@ def process_webhook(self, payload: dict):
                         result = {"success": False, "reason": "issues"}
 
                     _send_text_and_record(sender, get_booking_message(result), headers, url)
+
+                    notify_number = getattr(settings, "BOOKING_NOTIFY_NUMBER", "").strip()
+                    if result.get("success") and notify_number:
+                        booking = result["booking_data"]
+                        try:
+                            send_dawa_booking_notification(
+                                notify_number,
+                                booking["guest_name"],
+                                booking["contact_number"],
+                                booking["check_in"],
+                                booking["check_out"],
+                                booking["adults"],
+                                booking["children"],
+                                booking["room_names"],
+                                headers,
+                                url,
+                            )
+                        except Exception as exc:
+                            logger.exception("Sending WhatsApp booking notification failed: %s", exc)
+                    elif result.get("success"):
+                        logger.info("BOOKING_NOTIFY_NUMBER is not set; skipping WhatsApp booking notification.")
+
                     message_sent_already = True
 
                 elif block.name == "cancel_booking":
@@ -244,6 +285,7 @@ def process_webhook(self, payload: dict):
                     check_in = block.input.get("check_in")
                     check_out = block.input.get("check_out")
                     try:
+                        check_out = _resolve_checkout_date(check_in, check_out, block.input.get("nights"))
                         rooms_list = get_available_rooms(check_in, check_out)
                         result = {
                             "success": True,

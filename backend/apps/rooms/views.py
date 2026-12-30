@@ -1,9 +1,7 @@
-from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
 from django.conf import settings
-from django.db.models import Count, Q
 from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
@@ -35,13 +33,7 @@ class RoomViewSet(viewsets.ModelViewSet):
     parser_classes = [JSONParser, MultiPartParser, FormParser]
 
     def get_queryset(self):
-        return Room.objects.annotate(
-            active_bookings_count=Count(
-                "occupied_nights__booking_id",
-                filter=Q(occupied_nights__night__gte=date.today()),
-                distinct=True,
-            )
-        ).order_by("id")
+        return Room.objects.with_active_stats().order_by("id")
 
     @extend_schema(
         tags=["Rooms"],

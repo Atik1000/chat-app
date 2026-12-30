@@ -6,7 +6,13 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, Spec
 
 from apps.accounts.urls import admin_urlpatterns, auth_urlpatterns
 from apps.whatsapp.urls import dashboard_urlpatterns, whatsapp_urlpatterns
-from apps.whatsapp.views import WebhookView, privacy_page, terms_page
+from apps.whatsapp.views import (
+    SendTemplateMessageView,
+    TotalUnreadMessagesView,
+    WebhookView,
+    privacy_page,
+    terms_page,
+)
 
 urlpatterns = [
     path("admin/", admin.site.urls),
@@ -22,8 +28,10 @@ urlpatterns = [
     path("api/v1/bookings/", include("apps.bookings.urls")),
     path("api/v1/whatsapp/", include(whatsapp_urlpatterns)),
     path("api/v1/dashboard/", include(dashboard_urlpatterns)),
-    # Meta-compatible root routes
+    # Meta & main-branch compatible root routes
     path("webhook", WebhookView.as_view(), name="meta-webhook"),
+    path("send_template_message", SendTemplateMessageView.as_view(), name="compat-send-template-message"),
+    path("total_unread_messages", TotalUnreadMessagesView.as_view(), name="compat-total-unread-messages"),
     path("privacy", privacy_page, name="privacy"),
     path("terms", terms_page, name="terms"),
 ]

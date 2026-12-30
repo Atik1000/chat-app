@@ -1,5 +1,7 @@
 from django.db import models
 
+from config.cache_utils import build_cache_key, bump_cache_version, cached_get, cached_set
+
 DEFAULT_SOCIAL_LINKS = [
     "https://platform.tracxn.com/a/d/company/653e812592c626077f06ea2b/dawavillage",
     "https://www.f6s.com/company/dawa-village",
@@ -63,9 +65,19 @@ class HotelProfile(models.Model):
     def save(self, *args, **kwargs):
         self.id = 1
         super().save(*args, **kwargs)
+        bump_cache_version("hotel")
+
+    def delete(self, *args, **kwargs):
+        res = super().delete(*args, **kwargs)
+        bump_cache_version("hotel")
+        return res
 
     @classmethod
     def get_solo(cls) -> "HotelProfile":
+        cache_key = build_cache_key(("hotel",), "hotel_solo")
+        cached = cached_get(cache_key)
+        if isinstance(cached, cls):
+            return cached
         obj, _ = cls.objects.get_or_create(
             id=1,
             defaults={
@@ -79,6 +91,7 @@ class HotelProfile(models.Model):
                 "social_links": list(DEFAULT_SOCIAL_LINKS),
             },
         )
+        cached_set(cache_key, obj, timeout=300)
         return obj
 
     def __str__(self) -> str:

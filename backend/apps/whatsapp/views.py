@@ -18,8 +18,10 @@ from rest_framework.views import APIView
 
 from apps.bookings.models import Booking, BookingRoomNight
 from apps.bookings.serializers import BookingReadSerializer
+from apps.bookings.services import get_unread_booking_notifications_count
 from apps.hotel.models import HotelProfile
 from apps.rooms.models import Room
+from config.cache_utils import build_cache_key, cached_get, cached_set
 
 from .models import WhatsAppMessage, WhatsAppTemplate, WhatsAppUser
 from .serializers import (
@@ -29,8 +31,14 @@ from .serializers import (
     DashboardReportSerializer,
     DashboardStatsSerializer,
     GenericSuccessSerializer,
+    IncomingWhatsAppMessageSerializer,
     LastMessageTimeframeSerializer,
+    MarkReadResponseSerializer,
+    ResetConversationRequestSerializer,
+    ResetConversationResponseSerializer,
+    SendTemplateResponseSerializer,
     SendTemplateSerializer,
+    TotalUnreadMessagesSerializer,
     WhatsAppConfigSerializer,
     WhatsAppMessageSerializer,
     WhatsAppTemplateSerializer,
@@ -41,6 +49,10 @@ from .services.repository import (
     check_if_last_message_within_timeframe,
     clear_message_history,
     get_message_history,
+    get_total_unread_messages,
+    mark_all_contacts_read,
+    mark_contact_read,
+    reset_contact_conversation,
     store_message,
     store_user,
     turn_off_auto_bot,
@@ -51,6 +63,7 @@ from .services.whatsapp_api import (
     download_whatsapp_media,
     extract_message_fields,
     is_inbound_message_event,
+    normalize_whatsapp_number,
     save_whatsapp_media,
     send_whatsapp_message,
     whatsapp_auth_headers,
@@ -106,9 +119,15 @@ class WebhookView(APIView):
             for entry in data.get("entry", []):
                 for change in entry.get("changes", []):
                     value = change.get("value", {})
-                    profile_name = None
+                    contacts = value.get("contacts") or []
+                    contacts_by_wa_id = {
+                        str(c.get("wa_id")): (c.get("profile") or {}).get("name")
+                        for c in contacts
+                        if isinstance(c, dict) and c.get("wa_id")
+                    }
+                    default_profile_name = None
                     try:
-                        profile_name = value["contacts"][0]["profile"]["name"]
+                        default_profile_name = contacts[0]["profile"]["name"]
                     except Exception:
                         pass
 
@@ -116,33 +135,47 @@ class WebhookView(APIView):
                     if not messages:
                         continue
 
-                    msg = messages[0]
-                    msg_id = msg.get("id")
-                    if msg_id and not add_message_id(msg_id):
-                        return HttpResponse("okay", content_type="text/plain", status=200)
+                    for msg in messages:
+                        msg_id = msg.get("id")
+                        if msg_id and not add_message_id(msg_id):
+                            continue
 
-                    sender = msg.get("from") or msg.get("from_user_id")
-                    if not sender:
-                        continue
+                        sender = msg.get("from") or msg.get("from_user_id")
+                        if not sender:
+                            continue
 
-                    _, _, button_msg_id, text_body, media_id, _, _, _ = extract_message_fields(msg)
-                    if button_msg_id:
-                        text_body = button_msg_id
+                        profile_name = contacts_by_wa_id.get(str(sender)) or default_profile_name
 
-                    if media_id:
-                        try:
-                            media_link = download_whatsapp_media(media_id)
-                            text_body = f"{text_body}\n{media_link}" if text_body else media_link
-                        except Exception as exc:
-                            logger.warning("Failed to download WhatsApp media %s: %s", media_id, exc)
+                        _, _, button_msg_id, text_body, media_id, _, _, _ = extract_message_fields(msg)
+                        if button_msg_id:
+                            text_body = button_msg_id
 
-                    user = store_user(wp_name=profile_name, wp_number=sender)
-                    store_message(wp_number=sender, role="user", content=text_body or "")
+                        if media_id:
+                            try:
+                                media_link = download_whatsapp_media(media_id)
+                                text_body = f"{text_body}\n{media_link}" if text_body else media_link
+                            except Exception as exc:
+                                logger.warning("Failed to download WhatsApp media %s: %s", media_id, exc)
 
-                    if user.auto_bot_reply:
-                        process_webhook.delay(data)
+                        user = store_user(wp_name=profile_name, wp_number=sender)
+                        store_message(wp_number=sender, role="user", content=text_body or "")
 
-                    return HttpResponse("okay", content_type="text/plain", status=200)
+                        if user.auto_bot_reply:
+                            single_msg_payload = {
+                                "entry": [
+                                    {
+                                        "changes": [
+                                            {
+                                                "value": {
+                                                    **value,
+                                                    "messages": [msg],
+                                                }
+                                            }
+                                        ]
+                                    }
+                                ]
+                            }
+                            process_webhook.delay(single_msg_payload)
 
             return HttpResponse("okay", content_type="text/plain", status=200)
         except Exception as exc:
@@ -162,7 +195,11 @@ class AdminSendWhatsAppView(APIView):
     def post(self, request):
         serializer = AdminSendMessageSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        wp_number = serializer.validated_data["wp_number"]
+        try:
+            wp_number = normalize_whatsapp_number(serializer.validated_data["wp_number"])
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
         message_type = serializer.validated_data["message_type"]
         message = serializer.validated_data.get("message")
         media_type = serializer.validated_data.get("media_type")
@@ -172,7 +209,7 @@ class AdminSendWhatsAppView(APIView):
         headers = whatsapp_auth_headers()
 
         if message_type == "text":
-            if not message:
+            if not message or not message.strip():
                 return Response({"detail": "Message is required."}, status=status.HTTP_400_BAD_REQUEST)
             payload = {
                 "messaging_product": "whatsapp",
@@ -186,7 +223,7 @@ class AdminSendWhatsAppView(APIView):
                     {"detail": response.get("response", "Failed to send WhatsApp message.")},
                     status=response.get("status_code", status.HTTP_502_BAD_GATEWAY),
                 )
-            store_message(wp_number=wp_number, role="admin", content=message)
+            store_message(wp_number=wp_number, role="admin", content=message.strip(), auto_create_user=True)
             return Response({"success": True, "message": "Text message sent successfully."})
 
         if not media or not media_type:
@@ -212,7 +249,7 @@ class AdminSendWhatsAppView(APIView):
             )
 
         history_content = f"{message}\n{media_url}" if message else media_url
-        store_message(wp_number=wp_number, role="admin", content=history_content)
+        store_message(wp_number=wp_number, role="admin", content=history_content, auto_create_user=True)
         return Response({
             "success": True,
             "message": "Media message sent successfully.",
@@ -244,8 +281,15 @@ class WhatsAppConfigView(APIView):
         verify_token_configured = bool(
             settings.VERIFY_TOKEN and settings.VERIFY_TOKEN != "YOUR_VERIFY_TOKEN"
         )
+        booking_notify_configured = bool(getattr(settings, "BOOKING_NOTIFY_NUMBER", "").strip())
+        booking_notify_template = (
+            getattr(settings, "BOOKING_NOTIFY_TEMPLATE_NAME", "").strip()
+            or "dawa_booking_notification"
+        )
         return Response({
             "business_number": business_number,
+            "booking_notify_number_configured": booking_notify_configured,
+            "booking_notify_template_name": booking_notify_template,
             "graph_version": settings.WHATSAPP_GRAPH_VERSION,
             "webhook_url": webhook_url,
             "credentials_configured": credentials_configured,
@@ -263,15 +307,113 @@ class WhatsAppContactListView(generics.ListAPIView):
 
     def get_queryset(self):
         latest_msg = WhatsAppMessage.objects.filter(user=OuterRef("pk")).order_by("-created_at", "-id")
-        return (
-            WhatsAppUser.objects.annotate(
-                last_message_preview=Subquery(latest_msg.values("content")[:1]),
-                last_message_role=Subquery(latest_msg.values("role")[:1]),
-                last_message_at=Subquery(latest_msg.values("created_at")[:1]),
-                messages_count=Count("messages"),
-            )
-            .order_by(Coalesce("last_message_at", "last_user_message_datetime", "created_at").desc())
+        qs = WhatsAppUser.objects.annotate(
+            last_message_preview=Subquery(latest_msg.values("content")[:1]),
+            last_message_role=Subquery(latest_msg.values("role")[:1]),
+            last_message_at=Subquery(latest_msg.values("created_at")[:1]),
+            messages_count=Count("messages"),
         )
+        unread_only = self.request.query_params.get("unread_only", "").lower() in {"1", "true", "yes"}
+        if unread_only:
+            qs = qs.filter(unread_message_count__gt=0)
+        return qs.order_by(Coalesce("last_message_at", "last_user_message_datetime", "created_at").desc())
+
+
+@extend_schema(
+    tags=["WhatsApp"],
+    parameters=[
+        OpenApiParameter(
+            "unread_only",
+            bool,
+            required=False,
+            description="Filter to incoming messages from contacts that currently have unread messages.",
+        ),
+        OpenApiParameter("wp_number", str, required=False, description="Filter by contact WhatsApp number."),
+    ],
+)
+class IncomingMessagesListView(generics.ListAPIView):
+    """Paginated feed of incoming guest WhatsApp messages (`role='user'`), using `select_related('user')`."""
+
+    permission_classes = [IsAuthenticated]
+    serializer_class = IncomingWhatsAppMessageSerializer
+    search_fields = ["content", "user__wp_name", "user__wp_number"]
+    ordering_fields = ["created_at", "id"]
+    ordering = ["-created_at", "-id"]
+
+    def get_queryset(self):
+        qs = (
+            WhatsAppMessage.objects.select_related("user")
+            .filter(role=WhatsAppMessage.Role.USER)
+            .order_by("-created_at", "-id")
+        )
+        wp_number = self.request.query_params.get("wp_number", "").strip()
+        if wp_number:
+            qs = qs.filter(user__wp_number=wp_number)
+        unread_only = self.request.query_params.get("unread_only", "").lower() in {"1", "true", "yes"}
+        if unread_only:
+            qs = qs.filter(user__unread_message_count__gt=0)
+        return qs
+
+
+class TotalUnreadMessagesView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(tags=["WhatsApp"], responses={200: TotalUnreadMessagesSerializer})
+    def get(self, request):
+        counts = get_total_unread_messages()
+        return Response({
+            "total_unread_messages": counts["total_unread_messages"],
+            "contacts_with_unread": counts["contacts_with_unread"],
+            "unread_booking_notifications": get_unread_booking_notifications_count(),
+        })
+
+
+class MarkContactReadView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(tags=["WhatsApp"], request=None, responses={200: MarkReadResponseSerializer})
+    def post(self, request, wp_number: str):
+        user = mark_contact_read(wp_number)
+        if not user:
+            return Response({"detail": "Contact not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response({
+            "success": True,
+            "wp_number": user.wp_number,
+            "unread_message_count": user.unread_message_count,
+        })
+
+
+class MarkAllContactsReadView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(tags=["WhatsApp"], request=None, responses={200: MarkReadResponseSerializer})
+    def post(self, request):
+        updated = mark_all_contacts_read()
+        return Response({
+            "success": True,
+            "contacts_marked_read": updated,
+        })
+
+
+class ResetContactConversationView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        tags=["WhatsApp"],
+        request=ResetConversationRequestSerializer,
+        responses={200: ResetConversationResponseSerializer},
+    )
+    def post(self, request, wp_number: str):
+        serializer = ResetConversationRequestSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        result = reset_contact_conversation(
+            wp_number,
+            clear_messages=serializer.validated_data["clear_messages"],
+            reset_auto_bot=serializer.validated_data["reset_auto_bot"],
+        )
+        if result is None:
+            return Response({"detail": "Contact not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response({"success": True, **result})
 
 
 class AutoBotToggleView(APIView):
@@ -325,9 +467,22 @@ class LastMessageTimeframeView(APIView):
 class WhatsAppMessagesView(APIView):
     permission_classes = [IsAuthenticated]
 
-    @extend_schema(tags=["WhatsApp"], responses={200: WhatsAppMessageSerializer(many=True)})
+    @extend_schema(
+        tags=["WhatsApp"],
+        parameters=[
+            OpenApiParameter(
+                "mark_read",
+                bool,
+                required=False,
+                description="Reset unread_message_count to 0 when reading messages (default true).",
+            ),
+        ],
+        responses={200: WhatsAppMessageSerializer(many=True)},
+    )
     def get(self, request, wp_number: str):
-        history = get_message_history(wp_number)
+        raw_mark = request.query_params.get("mark_read", "true").strip().lower()
+        mark_read = raw_mark not in {"0", "false", "no"}
+        history = get_message_history(wp_number, mark_read=mark_read)
         if history is None:
             return Response({"detail": "Contact not found."}, status=status.HTTP_404_NOT_FOUND)
         return Response(history)
@@ -337,7 +492,7 @@ class WhatsAppMessagesView(APIView):
         cleared = clear_message_history(wp_number)
         if not cleared:
             return Response({"detail": "Contact not found."}, status=status.HTTP_404_NOT_FOUND)
-        return Response({"success": True, "message": "Message history cleared."})
+        return Response({"success": True, "message": "Message history and AI session cleared."})
 
 
 @extend_schema(tags=["WhatsApp"])
@@ -353,31 +508,43 @@ class SendTemplateMessageView(APIView):
     @extend_schema(
         tags=["WhatsApp"],
         request=SendTemplateSerializer,
-        responses={200: GenericSuccessSerializer},
+        responses={200: SendTemplateResponseSerializer},
     )
     def post(self, request):
         serializer = SendTemplateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        wp_number = serializer.validated_data["wp_number"]
-        template_name = serializer.validated_data["template_name"]
-        template_language = serializer.validated_data["template_language"]
+        try:
+            wp_number = normalize_whatsapp_number(serializer.validated_data["wp_number"])
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        template_name = serializer.validated_data["template_name"].strip()
+        template_language = serializer.validated_data["template_language"].strip()
         template_parameters = serializer.validated_data.get("template_parameters", [])
+        if not template_name or not template_language:
+            return Response(
+                {"detail": "wp_number, template_name, and template_language are required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        template_obj: dict = {
+            "name": template_name,
+            "language": {"code": template_language},
+        }
+        if template_parameters:
+            template_obj["components"] = [
+                {
+                    "type": "body",
+                    "parameters": [{"type": "text", "text": str(p)} for p in template_parameters],
+                }
+            ]
 
         payload = {
             "messaging_product": "whatsapp",
             "recipient_type": "individual",
             "to": wp_number,
             "type": "template",
-            "template": {
-                "name": template_name,
-                "language": {"code": template_language},
-                "components": [
-                    {
-                        "type": "body",
-                        "parameters": [{"type": "text", "text": p} for p in template_parameters],
-                    }
-                ],
-            },
+            "template": template_obj,
         }
         response = send_whatsapp_message(payload, whatsapp_auth_headers(), whatsapp_messages_url())
         if not response.get("success", True):
@@ -389,8 +556,14 @@ class SendTemplateMessageView(APIView):
             wp_number=wp_number,
             role="admin",
             content=f"Template: {template_name}, Parameters: {template_parameters}",
+            auto_create_user=True,
         )
-        return Response({"success": True, "message": "Template message sent successfully."})
+        return Response({
+            "success": True,
+            "message": "Template message sent successfully.",
+            "wp_number": wp_number,
+            "response": response,
+        })
 
 
 class DashboardStatsView(APIView):
@@ -399,55 +572,65 @@ class DashboardStatsView(APIView):
     @extend_schema(tags=["Dashboard"], responses={200: DashboardStatsSerializer})
     def get(self, request):
         today = timezone.localdate()
+        cache_key = build_cache_key(("rooms", "bookings", "whatsapp"), "dashboard_stats", today.isoformat())
+        cached = cached_get(cache_key)
+        if cached is not None:
+            return Response(cached)
 
-        active_rooms = Room.objects.filter(is_active=True)
-        rooms_total = active_rooms.count()
-        rooms_open = active_rooms.filter(is_bookable=True).count()
-        rooms_paused = active_rooms.filter(is_bookable=False).count()
-
-        bookings_qs = Booking.objects.all()
-        bookings_total = bookings_qs.count()
-        bookings_open = bookings_qs.filter(status=Booking.Status.OPEN).count()
-        bookings_confirmed = bookings_qs.filter(status=Booking.Status.CONFIRMED).count()
-        bookings_cancelled = bookings_qs.filter(status=Booking.Status.CANCELLED).count()
-
-        revenue = (
-            bookings_qs.exclude(status=Booking.Status.CANCELLED)
-            .aggregate(total=Sum("total_price"))
-            .get("total")
-            or Decimal("0.00")
+        room_agg = Room.objects.filter(is_active=True).aggregate(
+            rooms_total=Count("id"),
+            rooms_open=Count("id", filter=Q(is_bookable=True)),
+            rooms_paused=Count("id", filter=Q(is_bookable=False)),
         )
 
-        wa_contacts = WhatsAppUser.objects.count()
-        unread_total = WhatsAppUser.objects.aggregate(total=Sum("unread_message_count")).get("total") or 0
+        booking_agg = Booking.objects.aggregate(
+            bookings_total=Count("id"),
+            bookings_open=Count("id", filter=Q(status=Booking.Status.OPEN)),
+            bookings_confirmed=Count("id", filter=Q(status=Booking.Status.CONFIRMED)),
+            bookings_cancelled=Count("id", filter=Q(status=Booking.Status.CANCELLED)),
+            in_house_stays=Count(
+                "id",
+                filter=~Q(status=Booking.Status.CANCELLED) & Q(check_in__lte=today, check_out__gt=today),
+            ),
+            total_revenue=Coalesce(
+                Sum("total_price", filter=~Q(status=Booking.Status.CANCELLED)),
+                Decimal("0.00"),
+            ),
+        )
 
-        upcoming = (
-            Booking.objects.select_related("booked_by_user", "created_by_admin")
-            .prefetch_related("rooms")
+        wa_agg = WhatsAppUser.objects.aggregate(
+            whatsapp_contacts=Count("id"),
+            unread_messages=Coalesce(Sum("unread_message_count"), 0),
+        )
+
+        upcoming = list(
+            Booking.objects.with_related()
             .exclude(status=Booking.Status.CANCELLED)
             .filter(check_in__gte=today)
             .order_by("check_in")[:6]
         )
-        recent = (
-            Booking.objects.select_related("booked_by_user", "created_by_admin")
-            .prefetch_related("rooms")
+        recent = list(
+            Booking.objects.with_related()
             .order_by("-created_at")[:8]
         )
 
         data = {
-            "rooms_total": rooms_total,
-            "rooms_open": rooms_open,
-            "rooms_paused": rooms_paused,
-            "bookings_total": bookings_total,
-            "bookings_open": bookings_open,
-            "bookings_confirmed": bookings_confirmed,
-            "bookings_cancelled": bookings_cancelled,
-            "total_revenue": revenue,
-            "whatsapp_contacts": wa_contacts,
-            "unread_messages": unread_total,
+            "rooms_total": room_agg["rooms_total"] or 0,
+            "rooms_open": room_agg["rooms_open"] or 0,
+            "rooms_paused": room_agg["rooms_paused"] or 0,
+            "bookings_total": booking_agg["bookings_total"] or 0,
+            "bookings_open": booking_agg["bookings_open"] or 0,
+            "bookings_confirmed": booking_agg["bookings_confirmed"] or 0,
+            "bookings_cancelled": booking_agg["bookings_cancelled"] or 0,
+            "in_house_stays": booking_agg["in_house_stays"] or 0,
+            "unread_booking_notifications": get_unread_booking_notifications_count(),
+            "total_revenue": booking_agg["total_revenue"] or Decimal("0.00"),
+            "whatsapp_contacts": wa_agg["whatsapp_contacts"] or 0,
+            "unread_messages": int(wa_agg["unread_messages"] or 0),
             "upcoming_check_ins": BookingReadSerializer(upcoming, many=True).data,
             "recent_bookings": BookingReadSerializer(recent, many=True).data,
         }
+        cached_set(cache_key, data, timeout=60)
         return Response(data)
 
 
@@ -478,39 +661,58 @@ class DashboardReportsView(APIView):
     )
     def get(self, request):
         days_param = request.query_params.get("days", "30")
+        today = timezone.localdate()
+        cache_key = build_cache_key(("rooms", "bookings"), "dashboard_reports", today.isoformat(), days_param)
+        cached = cached_get(cache_key)
+        if cached is not None:
+            return Response(cached)
+
         qs, start_date, today, range_label = _filter_bookings_by_days(
             Booking.objects.prefetch_related("rooms"),
             days_param,
         )
 
-        active_qs = qs.exclude(status=Booking.Status.CANCELLED)
-        confirmed_qs = qs.filter(status=Booking.Status.CONFIRMED)
-        open_qs = qs.filter(status=Booking.Status.OPEN)
-        cancelled_qs = qs.filter(status=Booking.Status.CANCELLED)
+        summary_agg = qs.aggregate(
+            bookings_total=Count("id"),
+            bookings_confirmed=Count("id", filter=Q(status=Booking.Status.CONFIRMED)),
+            bookings_open=Count("id", filter=Q(status=Booking.Status.OPEN)),
+            bookings_cancelled=Count("id", filter=Q(status=Booking.Status.CANCELLED)),
+            total_revenue=Coalesce(
+                Sum("total_price", filter=~Q(status=Booking.Status.CANCELLED)),
+                Decimal("0.00"),
+            ),
+            confirmed_revenue=Coalesce(
+                Sum("total_price", filter=Q(status=Booking.Status.CONFIRMED)),
+                Decimal("0.00"),
+            ),
+            open_revenue=Coalesce(
+                Sum("total_price", filter=Q(status=Booking.Status.OPEN)),
+                Decimal("0.00"),
+            ),
+        )
 
-        bookings_total = qs.count()
-        bookings_confirmed = confirmed_qs.count()
-        bookings_open = open_qs.count()
-        bookings_cancelled = cancelled_qs.count()
+        bookings_total = summary_agg["bookings_total"] or 0
+        bookings_confirmed = summary_agg["bookings_confirmed"] or 0
+        bookings_open = summary_agg["bookings_open"] or 0
+        bookings_cancelled = summary_agg["bookings_cancelled"] or 0
         active_count = bookings_confirmed + bookings_open
 
-        total_revenue = active_qs.aggregate(total=Sum("total_price")).get("total") or Decimal("0.00")
-        confirmed_revenue = confirmed_qs.aggregate(total=Sum("total_price")).get("total") or Decimal("0.00")
-        open_revenue = open_qs.aggregate(total=Sum("total_price")).get("total") or Decimal("0.00")
+        total_revenue = summary_agg["total_revenue"] or Decimal("0.00")
+        confirmed_revenue = summary_agg["confirmed_revenue"] or Decimal("0.00")
+        open_revenue = summary_agg["open_revenue"] or Decimal("0.00")
 
         cancellation_rate = round((bookings_cancelled / bookings_total) * 100, 1) if bookings_total else 0.0
         avg_booking_value = (
             (total_revenue / active_count).quantize(Decimal("0.01")) if active_count else Decimal("0.00")
         )
 
-        total_nights_stays = 0
-        for bk in active_qs.only("check_in", "check_out"):
-            total_nights_stays += max((bk.check_out - bk.check_in).days, 0)
+        active_bookings = list(qs.exclude(status=Booking.Status.CANCELLED))
+        total_nights_stays = sum(max((bk.check_out - bk.check_in).days, 0) for bk in active_bookings)
         average_nights = round(total_nights_stays / active_count, 1) if active_count else 0.0
 
         # Room-night occupancy in the selected period
-        rooms_qs = Room.objects.filter(is_active=True).order_by("id")
-        rooms_count = rooms_qs.count()
+        rooms_list = list(Room.objects.filter(is_active=True).order_by("id"))
+        rooms_count = len(rooms_list)
         nights_qs = BookingRoomNight.objects.all()
         if start_date is not None:
             nights_qs = nights_qs.filter(night__gte=start_date, night__lte=today)
@@ -545,23 +747,27 @@ class DashboardReportsView(APIView):
             if row["period"] is not None
         ]
 
-        # Breakdown by source (whatsapp vs manual)
-        by_source = []
-        for source_val in (Booking.Source.WHATSAPP, Booking.Source.MANUAL):
-            src_qs = qs.filter(source=source_val)
-            src_rev = (
-                src_qs.exclude(status=Booking.Status.CANCELLED)
-                .aggregate(total=Sum("total_price"))
-                .get("total")
-                or Decimal("0.00")
+        # Breakdown by source in a single GROUP BY query
+        source_rows = {
+            row["source"]: row
+            for row in qs.values("source").annotate(
+                count=Count("id"),
+                revenue=Coalesce(
+                    Sum("total_price", filter=~Q(status=Booking.Status.CANCELLED)),
+                    Decimal("0.00"),
+                ),
             )
-            by_source.append({
+        }
+        by_source = [
+            {
                 "source": source_val,
-                "count": src_qs.count(),
-                "revenue": src_rev,
-            })
+                "count": source_rows.get(source_val, {}).get("count", 0),
+                "revenue": source_rows.get(source_val, {}).get("revenue", Decimal("0.00")),
+            }
+            for source_val in (Booking.Source.WHATSAPP, Booking.Source.MANUAL)
+        ]
 
-        # Room performance
+        # Room performance from already-prefetched active_bookings
         room_perf_map: dict[int, dict] = {
             r.id: {
                 "room_id": r.id,
@@ -572,9 +778,9 @@ class DashboardReportsView(APIView):
                 "nights_booked": 0,
                 "revenue": Decimal("0.00"),
             }
-            for r in rooms_qs
+            for r in rooms_list
         }
-        for bk in active_qs:
+        for bk in active_bookings:
             nights_count = max((bk.check_out - bk.check_in).days, 0)
             for room in bk.rooms.all():
                 entry = room_perf_map.get(room.id)
@@ -591,7 +797,7 @@ class DashboardReportsView(APIView):
             reverse=True,
         )
 
-        return Response({
+        payload = {
             "range_label": range_label,
             "start_date": start_date.isoformat() if start_date else None,
             "end_date": today.isoformat(),
@@ -610,7 +816,9 @@ class DashboardReportsView(APIView):
             "trend": trend,
             "by_source": by_source,
             "room_performance": room_performance,
-        })
+        }
+        cached_set(cache_key, payload, timeout=60)
+        return Response(payload)
 
 
 class DashboardReportExportCSVView(APIView):

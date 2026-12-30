@@ -16,6 +16,7 @@ class WhatsAppUser(models.Model):
         indexes = [
             models.Index(fields=["wp_name"], name="wa_users_name_idx"),
             models.Index(fields=["last_user_message_datetime"], name="wa_users_last_msg_idx"),
+            models.Index(fields=["unread_message_count"], name="wa_users_unread_idx"),
         ]
 
     def __str__(self) -> str:
@@ -38,6 +39,7 @@ class WhatsAppMessage(models.Model):
         ordering = ["created_at", "id"]
         indexes = [
             models.Index(fields=["user", "created_at"], name="wa_msg_user_created_idx"),
+            models.Index(fields=["role", "-created_at"], name="wa_msg_role_created_idx"),
         ]
 
     def __str__(self) -> str:

@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Booking, BookingRoomNight
+from .models import Booking, BookingNotification, BookingRoomNight
 
 
 @admin.register(Booking)
@@ -14,3 +14,10 @@ class BookingAdmin(admin.ModelAdmin):
 class BookingRoomNightAdmin(admin.ModelAdmin):
     list_display = ("booking", "room", "night")
     list_filter = ("night", "room")
+
+
+@admin.register(BookingNotification)
+class BookingNotificationAdmin(admin.ModelAdmin):
+    list_display = ("id", "event_type", "booking", "title", "is_read", "created_at")
+    list_filter = ("event_type", "is_read", "created_at")
+    search_fields = ("title", "message", "booking__id", "booking__guest_name")

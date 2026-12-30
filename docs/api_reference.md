@@ -184,6 +184,38 @@ Sets booking `status` to `"cancelled"` and releases all `BookingRoomNight` locks
 ### `DELETE /api/v1/bookings/<id>/`
 Permanently deletes the booking and cascades deletion of its `BookingRoomNight` locks.
 
+### `GET /api/v1/bookings/calendar/`
+Returns a complete room-by-date occupancy matrix and day-by-day calendar summary in **2 SQL queries** (cached with automatic invalidation on any room or booking change).
+- **Query parameters:**
+  - `start_date` (`YYYY-MM-DD`, optional): Defaults to 1st day of current month (`Africa/Kampala`).
+  - `end_date` (`YYYY-MM-DD`, optional): Inclusive end date; defaults to `start_date + 30 days` (max `366` days).
+  - `room_id` (`integer`, optional): Filter calendar to one room.
+  - `floor` (`"ground_floor" | "first_floor"`, optional): Filter rooms by floor.
+  - `status` (`"open" | "pending" | "confirmed" | "cancelled"`, optional): Note that `"open"` = **pending confirmation** (`"pending"` is accepted as an alias for `"open"`).
+  - `include_cancelled` (`boolean`, optional, default `false`).
+- **Response (`200 OK`):**
+  - `start_date`, `end_date`, `today`, `total_days`
+  - `summary`: `{ total_rooms, open_rooms, paused_rooms, overlapping_bookings_total, confirmed_bookings, pending_bookings, cancelled_bookings, occupied_room_nights, confirmed_room_nights, pending_room_nights, available_room_nights, paused_room_nights, occupancy_rate }`
+  - `rooms[]`: Per-room timeline containing room metadata (`active_bookings_count`, `is_occupied_today`), `bookings[]` (`is_pending`), and `days[]` (`date`, `state` in `"booked" | "pending" | "available" | "paused"`, `booking_id`, `guest_name`, `booking_status`, `is_check_in`, `is_check_out`, `check_out_booking_id`).
+  - `days[]`: Per-date grid summary (`booked_rooms_count`, `pending_rooms_count`, `available_rooms_count`, `paused_rooms_count`, `check_ins_count`, `check_outs_count`, `entries[]`).
+
+### `GET /api/v1/bookings/active-stays/`
+Inspects active stays relative to today (`Africa/Kampala`):
+- `in_house_count` & `in_house_stays`: Guests currently staying tonight (`check_in <= today < check_out`).
+- `checking_in_today_count` & `checking_in_today`: Arrivals today (`check_in == today`).
+- `checking_out_today_count` & `checking_out_today`: Departures today (`check_out == today`).
+- `upcoming_count`: Future non-cancelled stays (`check_in > today`).
+- `pending_confirmation_count` & `pending_stays`: Non-cancelled `open` (pending) bookings with `check_out > today`.
+- *(Note: On `/api/v1/rooms/`, each room also exposes `active_bookings_count` [distinct non-cancelled bookings occupying nights `>= today`] and `is_occupied_today` [boolean whether occupied tonight].)*
+
+### `GET /api/v1/bookings/notifications/` & Notification Actions
+In-app booking activity notifications (`booking_created`, `booking_updated`, `booking_confirmed`, `booking_cancelled`), automatically recorded whenever bookings are created, modified, confirmed, or cancelled.
+- `GET /api/v1/bookings/notifications/`: Paginated list. Filters: `?is_read=true|false`, `?event_type=`, `?booking_id=`, `?search=`.
+- `GET /api/v1/bookings/notifications/unread-count/`: Returns `{ "unread_count": <int> }`.
+- `POST /api/v1/bookings/notifications/<id>/mark-read/`: Marks a single notification read.
+- `POST /api/v1/bookings/notifications/mark-all-read/`: Marks all unread notifications read in a single bulk SQL `UPDATE`.
+- **WhatsApp Admin Booking Alert (`BOOKING_NOTIFY_NUMBER`):** When `BOOKING_NOTIFY_NUMBER` is set in `.env`, every new WhatsApp AI booking also sends the Meta template (`BOOKING_NOTIFY_TEMPLATE_NAME`, default `"dawa_booking_notification"`) with all 7 booking parameters (`guest_name`, `contact_number`, `check_in`, `check_out`, `adults`, `children`, `rooms`).
+
 ---
 
 ## 6. Dashboard API (`/api/v1/dashboard/`)
@@ -225,11 +257,26 @@ Returns safe, non-secret WhatsApp & AI status (used by the `/whatsapp` Inbox UI)
 Lists all WhatsApp guest conversations (paginated, searchable by `wp_name` or `wp_number`), ordered by latest activity.
 - **Fields:** `id`, `wp_name`, `wp_number`, `unread_message_count`, `auto_bot_reply`, `last_user_message_datetime`, `last_message_preview`, `last_message_role`, `last_message_at`, `messages_count`.
 
-### `GET /api/v1/whatsapp/contacts/<wp_number>/messages/`
-Returns full chronological message history (`id`, `role` (`"user"|"bot"|"admin"`), `content`, `created_at`) and automatically resets `unread_message_count` to `0`.
+### `GET /api/v1/whatsapp/contacts/<wp_number>/messages/?mark_read=true|false`
+Returns full chronological message history (`id`, `role` (`"user"|"bot"|"admin"`), `content`, `created_at`). By default (`mark_read=true`), resets `unread_message_count` to `0`; pass `?mark_read=false` for background polling without resetting unread counts.
+
+### `GET /api/v1/whatsapp/incoming-messages/?unread_only=true|false&wp_number=`
+Paginated feed of incoming guest WhatsApp messages (`role="user"`) across all contacts, optimized with `select_related("user")` (zero N+1). Includes `wp_number`, `wp_name`, `unread_message_count`, `auto_bot_reply`, `content`, and `created_at`.
+
+### `GET /api/v1/whatsapp/total-unread-messages/` (aliases: `/api/v1/whatsapp/unread-count/` and `/total_unread_messages`)
+Returns `{ "total_unread_messages": <int>, "contacts_with_unread": <int>, "unread_booking_notifications": <int> }`. Cached and automatically invalidated on any inbound message, read action, or booking notification.
+
+### `POST /api/v1/whatsapp/contacts/<wp_number>/mark-read/` & `POST /api/v1/whatsapp/contacts/mark-all-read/`
+Explicitly resets `unread_message_count = 0` for a single contact or across all contacts without fetching message history.
+
+### `POST /api/v1/whatsapp/contacts/<wp_number>/reset/`
+Full conversation & AI memory reset for a contact:
+- Clears the AI bot's Redis conversation state (`dawa_wa:data:<wp_number>`).
+- Resets `unread_message_count = 0`.
+- Optional body flags: `clear_messages` (`boolean`, default `true`) and `reset_auto_bot` (`boolean`, default `true`).
 
 ### `DELETE /api/v1/whatsapp/contacts/<wp_number>/messages/`
-Clears all stored messages for that contact and resets `unread_message_count` to `0`.
+Clears all stored messages for that contact, clears Redis AI conversation memory (`dawa_wa:data:<wp_number>`), and resets `unread_message_count` to `0`.
 
 ### `GET/POST /api/v1/whatsapp/contacts/<wp_number>/auto-bot/`
 Reads or toggles AI concierge auto-reply for a contact (`POST` body: `{ "action": "on" | "off" }`). Returns `404` if contact doesn't exist.
@@ -242,8 +289,11 @@ Sends a WhatsApp message from the staff dashboard (supports `multipart/form-data
 ### `GET /api/v1/whatsapp/contacts/<wp_number>/last-message-timeframe/?timeframe_minutes=5`
 Checks whether the guest sent a message within the specified minutes window (useful for Meta's 24-hour customer-care window).
 
-### `GET/POST /api/v1/whatsapp/templates/` & `POST /api/v1/whatsapp/templates/send/`
-Manages approved WhatsApp message templates and sends parameterized template messages.
+### `GET/POST /api/v1/whatsapp/templates/` & `POST /api/v1/whatsapp/templates/send/` (aliases: `/api/v1/whatsapp/send-template-message/` and `/send_template_message`)
+Manages approved WhatsApp message templates and sends template messages via Meta Cloud API.
+- Normalizes `wp_number` (strips spaces, `+`, parentheses, dashes) and validates E.164 digits (`400 Bad Request` if invalid).
+- Supports both 0-parameter templates (`template_parameters: []`, omits empty `components`) and parameterized templates.
+- Automatically creates the `WhatsAppUser` if not yet in DB, stores the outbound template in chat history (`role="admin"`), resets `unread_message_count = 0`, and turns off `auto_bot_reply`.
 
 ### `GET /privacy` & `GET /terms`
 Static legal pages required by Meta App Review.

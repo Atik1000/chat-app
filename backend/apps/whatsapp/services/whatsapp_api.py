@@ -1,5 +1,6 @@
 import logging
 import mimetypes
+import re
 from pathlib import Path
 from uuid import uuid4
 
@@ -35,6 +36,72 @@ ALLOWED_MEDIA = {
         "text/plain": [".txt"],
     },
 }
+
+
+def normalize_whatsapp_number(raw_number: str) -> str:
+    """
+    Strip spaces, punctuation, and leading '+' and validate E.164 digits (7-15 digits, non-zero start).
+    """
+    cleaned = re.sub(r"[\s().-]", "", str(raw_number or ""))
+    cleaned = cleaned.lstrip("+")
+    if not re.fullmatch(r"[1-9][0-9]{1,14}", cleaned):
+        raise ValueError(
+            "Invalid WhatsApp number format. Provide an international number with country code (e.g. '256700123456')."
+        )
+    return cleaned
+
+
+def send_dawa_booking_notification(
+    recipient_whatsapp: str,
+    user_name: str,
+    user_whatsapp: str,
+    check_in_date: str,
+    check_out_date: str,
+    adults: int,
+    children: int,
+    rooms: list[str],
+    headers: dict | None = None,
+    url: str | None = None,
+    template_name: str | None = None,
+) -> dict:
+    """
+    Send the WhatsApp booking notification template message to `recipient_whatsapp` (BOOKING_NOTIFY_NUMBER).
+    Parameters order matches Meta template:
+    {{1}} guest name, {{2}} contact number, {{3}} check-in, {{4}} check-out,
+    {{5}} adults, {{6}} children, {{7}} rooms.
+    """
+    normalized_recipient = normalize_whatsapp_number(recipient_whatsapp)
+    tpl_name = (
+        template_name
+        or getattr(settings, "BOOKING_NOTIFY_TEMPLATE_NAME", "")
+        or "dawa_booking_notification"
+    )
+    values = [
+        user_name,
+        user_whatsapp,
+        check_in_date,
+        check_out_date,
+        adults,
+        children,
+        ", ".join(rooms),
+    ]
+    payload = {
+        "messaging_product": "whatsapp",
+        "recipient_type": "individual",
+        "to": normalized_recipient,
+        "type": "template",
+        "template": {
+            "name": tpl_name,
+            "language": {"code": "en"},
+            "components": [
+                {
+                    "type": "body",
+                    "parameters": [{"type": "text", "text": str(value)} for value in values],
+                }
+            ],
+        },
+    }
+    return send_whatsapp_message(payload, headers, url)
 
 
 def whatsapp_messages_url(version: str | None = None) -> str:

@@ -1,5 +1,29 @@
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.db.models import Count, Exists, OuterRef, Q
+from django.utils import timezone
+
+from config.cache_utils import bump_cache_version
+
+
+class RoomQuerySet(models.QuerySet):
+    def with_active_stats(self):
+        from apps.bookings.models import BookingRoomNight
+
+        today = timezone.localdate()
+        return self.annotate(
+            active_bookings_count=Count(
+                "occupied_nights__booking_id",
+                filter=Q(occupied_nights__night__gte=today),
+                distinct=True,
+            ),
+            is_occupied_today=Exists(
+                BookingRoomNight.objects.filter(
+                    room=OuterRef("pk"),
+                    night=today,
+                )
+            ),
+        )
 
 
 class Room(models.Model):
@@ -24,6 +48,8 @@ class Room(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    objects = RoomQuerySet.as_manager()
+
     class Meta:
         db_table = "dawa_rooms"
         ordering = ["id"]
@@ -40,6 +66,12 @@ class Room(models.Model):
         if self.room_name:
             self.room_name = self.room_name.strip()
         super().save(*args, **kwargs)
+        bump_cache_version("rooms", "bookings")
+
+    def delete(self, *args, **kwargs):
+        res = super().delete(*args, **kwargs)
+        bump_cache_version("rooms", "bookings")
+        return res
 
     def __str__(self) -> str:
         return f"{self.room_name} ({self.get_floor_display()})"

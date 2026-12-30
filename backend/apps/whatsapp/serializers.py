@@ -31,6 +31,8 @@ class WhatsAppUserSerializer(serializers.ModelSerializer):
 
 class WhatsAppConfigSerializer(serializers.Serializer):
     business_number = serializers.CharField()
+    booking_notify_number_configured = serializers.BooleanField()
+    booking_notify_template_name = serializers.CharField()
     graph_version = serializers.CharField()
     webhook_url = serializers.CharField()
     credentials_configured = serializers.BooleanField()
@@ -42,6 +44,26 @@ class WhatsAppMessageSerializer(serializers.ModelSerializer):
     class Meta:
         model = WhatsAppMessage
         fields = ("id", "role", "content", "created_at")
+
+
+class IncomingWhatsAppMessageSerializer(serializers.ModelSerializer):
+    wp_number = serializers.CharField(source="user.wp_number", read_only=True)
+    wp_name = serializers.CharField(source="user.wp_name", read_only=True)
+    unread_message_count = serializers.IntegerField(source="user.unread_message_count", read_only=True)
+    auto_bot_reply = serializers.BooleanField(source="user.auto_bot_reply", read_only=True)
+
+    class Meta:
+        model = WhatsAppMessage
+        fields = (
+            "id",
+            "wp_number",
+            "wp_name",
+            "unread_message_count",
+            "auto_bot_reply",
+            "role",
+            "content",
+            "created_at",
+        )
 
 
 class WhatsAppTemplateSerializer(serializers.ModelSerializer):
@@ -88,6 +110,40 @@ class SendTemplateSerializer(serializers.Serializer):
     )
 
 
+class SendTemplateResponseSerializer(serializers.Serializer):
+    success = serializers.BooleanField()
+    message = serializers.CharField()
+    wp_number = serializers.CharField()
+    response = serializers.DictField(required=False)
+
+
+class TotalUnreadMessagesSerializer(serializers.Serializer):
+    total_unread_messages = serializers.IntegerField()
+    contacts_with_unread = serializers.IntegerField()
+    unread_booking_notifications = serializers.IntegerField()
+
+
+class MarkReadResponseSerializer(serializers.Serializer):
+    success = serializers.BooleanField()
+    wp_number = serializers.CharField(required=False)
+    unread_message_count = serializers.IntegerField(required=False)
+    contacts_marked_read = serializers.IntegerField(required=False)
+
+
+class ResetConversationRequestSerializer(serializers.Serializer):
+    clear_messages = serializers.BooleanField(required=False, default=True)
+    reset_auto_bot = serializers.BooleanField(required=False, default=True)
+
+
+class ResetConversationResponseSerializer(serializers.Serializer):
+    success = serializers.BooleanField()
+    wp_number = serializers.CharField()
+    unread_message_count = serializers.IntegerField()
+    auto_bot_reply = serializers.BooleanField()
+    messages_deleted = serializers.IntegerField()
+    ai_context_cleared = serializers.BooleanField()
+
+
 class GenericSuccessSerializer(serializers.Serializer):
     success = serializers.BooleanField()
     message = serializers.CharField()
@@ -102,6 +158,8 @@ class DashboardStatsSerializer(serializers.Serializer):
     bookings_open = serializers.IntegerField()
     bookings_confirmed = serializers.IntegerField()
     bookings_cancelled = serializers.IntegerField()
+    in_house_stays = serializers.IntegerField()
+    unread_booking_notifications = serializers.IntegerField()
     total_revenue = serializers.DecimalField(max_digits=14, decimal_places=2)
     whatsapp_contacts = serializers.IntegerField()
     unread_messages = serializers.IntegerField()
