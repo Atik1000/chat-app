@@ -36,15 +36,17 @@ export function RoomDetailPage() {
     setUploading(true);
     setActionError("");
     try {
-      const formData = new FormData();
+      // One photo per request keeps each upload under Vercel's 4.5 MB body limit.
       for (const file of Array.from(fileList)) {
+        if (file.size > 4 * 1024 * 1024) throw new Error(`"${file.name}" exceeds the 4 MB limit.`);
+        const formData = new FormData();
         formData.append("images", file);
+        const updated = await apiRequest<Room>(`/api/v1/rooms/${id}/upload-image/`, {
+          method: "POST",
+          body: formData,
+        });
+        queryClient.setQueryData(["room", id], updated);
       }
-      const updated = await apiRequest<Room>(`/api/v1/rooms/${id}/upload-image/`, {
-        method: "POST",
-        body: formData,
-      });
-      queryClient.setQueryData(["room", id], updated);
       queryClient.invalidateQueries({ queryKey: ["rooms"] });
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "Could not upload images.");

@@ -4,7 +4,7 @@ import { apiRequest } from "../api/client";
 import type { AvailabilityStatus, Floor, Room } from "../types";
 import { Modal } from "./Modal";
 
-const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
+const MAX_FILE_SIZE_BYTES = 4 * 1024 * 1024;
 const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 interface PendingImage {
@@ -80,7 +80,7 @@ export function RoomFormModal({ open, room, onClose, onSaved }: RoomFormModalPro
         continue;
       }
       if (file.size > MAX_FILE_SIZE_BYTES) {
-        errors.push(`"${file.name}" exceeds the 5 MB limit.`);
+        errors.push(`"${file.name}" exceeds the 4 MB limit.`);
         continue;
       }
       added.push({
@@ -139,15 +139,15 @@ export function RoomFormModal({ open, room, onClose, onSaved }: RoomFormModalPro
             body: JSON.stringify(payload),
           });
 
-      if (pendingFiles.length > 0) {
+      // One photo per request keeps each upload under Vercel's 4.5 MB body limit.
+      for (const item of pendingFiles) {
         const formData = new FormData();
-        for (const item of pendingFiles) {
-          formData.append("images", item.file);
-        }
+        formData.append("images", item.file);
         saved = await apiRequest<Room>(`/api/v1/rooms/${saved.id}/upload-image/`, {
           method: "POST",
           body: formData,
         });
+        setPendingFiles((prev) => prev.filter((p) => p.id !== item.id));
       }
 
       onSaved(saved);

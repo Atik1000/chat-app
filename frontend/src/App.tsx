@@ -12,6 +12,7 @@ import { ProfilePage } from "./pages/ProfilePage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { RoomDetailPage } from "./pages/RoomDetailPage";
 import { RoomsPage } from "./pages/RoomsPage";
+import { TemplatesPage } from "./pages/TemplatesPage";
 import { WhatsAppPage } from "./pages/WhatsAppPage";
 
 const queryClient = new QueryClient({
@@ -50,6 +51,7 @@ export function App() {
               <Route path="/bookings/:id" element={<BookingDetailPage />} />
               <Route path="/reports" element={<ReportsPage />} />
               <Route path="/whatsapp" element={<WhatsAppPage />} />
+              <Route path="/templates" element={<TemplatesPage />} />
               <Route path="/hotel-info" element={<HotelInfoPage />} />
               <Route path="/admins" element={<AdminsPage />} />
               <Route path="/profile" element={<ProfilePage />} />

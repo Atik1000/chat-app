@@ -172,3 +172,19 @@ export interface DashboardReport {
   by_source: ReportSourceBreakdown[];
   room_performance: ReportRoomPerformance[];
 }
+
+export type WhatsAppMediaType = "image" | "video" | "audio" | "document";
+
+export interface WhatsAppTemplate {
+  id: number;
+  template_name: string;
+  template_language: string;
+  template_parameters: unknown;
+  created_at: string;
+}
+
+export interface LastMessageTimeframe {
+  wp_number: string;
+  timeframe_minutes: number;
+  is_within_timeframe: boolean;
+}

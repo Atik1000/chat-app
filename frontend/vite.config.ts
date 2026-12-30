@@ -1,18 +1,21 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-export default defineConfig({
-  plugins: [react(), tailwindcss()],
-  server: {
-    port: 5173,
-    proxy: {
-      "/api": "http://127.0.0.1:8000",
-      "/media": "http://127.0.0.1:8000",
-      "/static": "http://127.0.0.1:8000",
-      "/webhook": "http://127.0.0.1:8000",
-      "/privacy": "http://127.0.0.1:8000",
-      "/terms": "http://127.0.0.1:8000",
-    },
-  },
+const HOSTED_API = "https://dawa-village-dashboard.vercel.app";
+
+export default defineConfig(({ mode }) => {
+  // Set API_PROXY_TARGET=http://127.0.0.1:8000 in frontend/.env.local to use a local backend.
+  const target = loadEnv(mode, process.cwd(), "API_").API_PROXY_TARGET || HOSTED_API;
+  const proxy = Object.fromEntries(
+    ["/api", "/media", "/static", "/privacy", "/terms"].map((path) => [
+      path,
+      { target, changeOrigin: true },
+    ])
+  );
+
+  return {
+    plugins: [react(), tailwindcss()],
+    server: { port: 5173, proxy },
+  };
 });

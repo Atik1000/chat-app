@@ -30,6 +30,8 @@ function money(val: string | number): string {
 
 export function ReportsPage() {
   const [days, setDays] = useState("30");
+  const [exportStatus, setExportStatus] = useState("");
+  const [exportSource, setExportSource] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
 
@@ -43,7 +45,10 @@ export function ReportsPage() {
     setExportError("");
     try {
       const token = getAccessToken();
-      const res = await fetch(`/api/v1/dashboard/reports/export/?days=${days}`, {
+      const params = new URLSearchParams({ days });
+      if (exportStatus) params.set("status", exportStatus);
+      if (exportSource) params.set("source", exportSource);
+      const res = await fetch(`/api/v1/dashboard/reports/export/?${params.toString()}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) throw new Error(`Export failed (${res.status})`);
@@ -51,7 +56,7 @@ export function ReportsPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `dawa-village-report-${days}d.csv`;
+      a.download = `${["dawa-village-report", `${days}d`, exportStatus, exportSource].filter(Boolean).join("-")}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -116,6 +121,28 @@ export function ReportsPage() {
             <Printer className="h-4 w-4" />
             Print / PDF
           </button>
+
+          <select
+            aria-label="Bookings to export by status"
+            value={exportStatus}
+            onChange={(e) => setExportStatus(e.target.value)}
+            className="rounded-lg border border-[var(--color-border)] bg-white px-3.5 py-2 text-sm font-medium text-[var(--color-ink)] focus:border-[var(--color-brand)] focus:outline-none"
+          >
+            <option value="">Export: all statuses</option>
+            <option value="open">Export: open</option>
+            <option value="confirmed">Export: confirmed</option>
+            <option value="cancelled">Export: cancelled</option>
+          </select>
+          <select
+            aria-label="Bookings to export by source"
+            value={exportSource}
+            onChange={(e) => setExportSource(e.target.value)}
+            className="rounded-lg border border-[var(--color-border)] bg-white px-3.5 py-2 text-sm font-medium text-[var(--color-ink)] focus:border-[var(--color-brand)] focus:outline-none"
+          >
+            <option value="">Export: all sources</option>
+            <option value="manual">Export: manual</option>
+            <option value="whatsapp">Export: WhatsApp</option>
+          </select>
 
           <button
             type="button"

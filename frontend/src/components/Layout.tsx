@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   BarChart3,
@@ -6,6 +7,7 @@ import {
   BookOpen,
   Building2,
   CalendarCheck2,
+  FileText,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -14,7 +16,9 @@ import {
   UserCircle2,
   X,
 } from "lucide-react";
+import { apiRequest } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import type { DashboardStats } from "../types";
 import { RoleBadge } from "./StatusBadge";
 
 const NAV_ITEMS = [
@@ -22,7 +26,8 @@ const NAV_ITEMS = [
   { to: "/rooms", label: "Rooms", icon: BedDouble },
   { to: "/bookings", label: "Bookings", icon: CalendarCheck2 },
   { to: "/reports", label: "Reports", icon: BarChart3 },
-  { to: "/whatsapp", label: "WhatsApp", icon: MessageCircle },
+  { to: "/whatsapp", label: "Chats", icon: MessageCircle },
+  { to: "/templates", label: "Templates", icon: FileText },
   { to: "/hotel-info", label: "Hotel info", icon: Building2 },
   { to: "/admins", label: "Admins", icon: ShieldCheck },
 ];
@@ -31,6 +36,13 @@ export function Layout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const { data: stats } = useQuery({
+    queryKey: ["dashboard-stats"],
+    queryFn: () => apiRequest<DashboardStats>("/api/v1/dashboard/stats/"),
+    refetchInterval: 15_000,
+  });
+  const unread = stats?.unread_messages ?? 0;
 
   const handleLogout = async () => {
     await logout();
@@ -78,6 +90,14 @@ export function Layout() {
           >
             <Icon className="h-4 w-4 shrink-0" />
             {label}
+            {to === "/whatsapp" && unread > 0 && (
+              <span
+                aria-label={`${unread} unread messages`}
+                className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--color-brand)] px-1.5 text-[11px] font-semibold tabular-nums text-white"
+              >
+                {unread > 99 ? "99+" : unread}
+              </span>
+            )}
           </NavLink>
         ))}
 

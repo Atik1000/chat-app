@@ -1,23 +1,36 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   Bot,
   BotOff,
   CheckCircle2,
+  Clock,
+  FileText,
   MessageCircle,
+  Paperclip,
   Phone,
+  Plus,
   RefreshCw,
   Search,
   Send,
   Trash2,
   UserRound,
   AlertCircle,
+  X,
 } from "lucide-react";
 import { apiRequest } from "../api/client";
+import {
+  MEDIA_ACCEPT,
+  parseMessageContent,
+  prepareAttachment,
+  type Attachment,
+} from "../api/whatsapp";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { SendTemplateModal } from "../components/SendTemplateModal";
 import type {
+  LastMessageTimeframe,
   PaginatedResponse,
   WhatsAppConfig,
   WhatsAppContact,
@@ -46,10 +59,44 @@ function formatMessageTime(iso: string): string {
   });
 }
 
+const SESSION_MINUTES = 24 * 60;
+
+function MessageBody({ content }: { content: string }) {
+  const { text, media } = parseMessageContent(content);
+  return (
+    <>
+      {media?.kind === "image" && (
+        <a href={media.url} target="_blank" rel="noreferrer">
+          <img src={media.url} alt="Shared in chat" className="mb-1 max-h-64 rounded-lg" />
+        </a>
+      )}
+      {media?.kind === "video" && (
+        <video src={media.url} controls className="mb-1 max-h-64 rounded-lg" />
+      )}
+      {media?.kind === "audio" && <audio src={media.url} controls className="mb-1 max-w-full" />}
+      {media?.kind === "document" && (
+        <a
+          href={media.url}
+          target="_blank"
+          rel="noreferrer"
+          className="mb-1 inline-flex items-center gap-1.5 font-medium underline"
+        >
+          <FileText className="h-4 w-4" /> Open document
+        </a>
+      )}
+      {(text || !media) && <div className="whitespace-pre-wrap break-words">{text || "—"}</div>}
+    </>
+  );
+}
+
 export function WhatsAppPage() {
   const queryClient = useQueryClient();
+  const [searchParams] = useSearchParams();
   const [search, setSearch] = useState("");
-  const [selectedNumber, setSelectedNumber] = useState<string | null>(null);
+  const [selectedNumber, setSelectedNumber] = useState<string | null>(searchParams.get("contact"));
+  const [attachment, setAttachment] = useState<Attachment | null>(null);
+  const [templateMode, setTemplateMode] = useState<"new" | "reply" | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [draft, setDraft] = useState("");
   const [sendError, setSendError] = useState("");
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -74,7 +121,7 @@ export function WhatsAppPage() {
       apiRequest<PaginatedResponse<WhatsAppContact>>(
         `/api/v1/whatsapp/contacts/?${contactsParams.toString()}`
       ),
-    refetchInterval: 15_000,
+    refetchInterval: 5_000,
   });
 
   const contacts = contactsData?.results ?? [];
@@ -92,8 +139,27 @@ export function WhatsAppPage() {
         `/api/v1/whatsapp/contacts/${encodeURIComponent(selectedNumber!)}/messages/`
       ),
     enabled: Boolean(selectedNumber),
-    refetchInterval: selectedNumber ? 10_000 : false,
+    refetchInterval: selectedNumber ? 4_000 : false,
   });
+
+  // WhatsApp only allows free-form messages within 24 hours of the guest's last message.
+  const { data: session } = useQuery({
+    queryKey: ["whatsapp-session", selectedNumber, selectedContact?.last_user_message_datetime],
+    queryFn: () =>
+      apiRequest<LastMessageTimeframe>(
+        `/api/v1/whatsapp/contacts/${encodeURIComponent(selectedNumber!)}/last-message-timeframe/?timeframe_minutes=${SESSION_MINUTES}`
+      ),
+    enabled: Boolean(selectedNumber),
+    refetchInterval: 60_000,
+  });
+  const sessionExpired = session?.is_within_timeframe === false;
+
+  const selectContact = (wpNumber: string | null) => {
+    setSelectedNumber(wpNumber);
+    setDraft("");
+    setAttachment(null);
+    setSendError("");
+  };
 
   useEffect(() => {
     if (!selectedNumber) return;
@@ -122,19 +188,35 @@ export function WhatsAppPage() {
   });
 
   const sendMutation = useMutation({
-    mutationFn: ({ wpNumber, message }: { wpNumber: string; message: string }) =>
-      apiRequest<{ success: boolean; message: string }>("/api/v1/whatsapp/send/", {
+    mutationFn: ({
+      wpNumber,
+      message,
+      media,
+    }: {
+      wpNumber: string;
+      message: string;
+      media: Attachment | null;
+    }) => {
+      const body = new FormData();
+      body.set("wp_number", wpNumber);
+      body.set("message_type", media ? "media" : "text");
+      if (message) body.set("message", message);
+      if (media) {
+        body.set("media_type", media.kind);
+        body.set("media", media.file);
+      }
+      return apiRequest<{ success: boolean; message: string }>("/api/v1/whatsapp/send/", {
         method: "POST",
-        body: JSON.stringify({
-          wp_number: wpNumber,
-          message_type: "text",
-          message,
-        }),
-      }),
-    onSuccess: () => {
-      setDraft("");
-      setSendError("");
-      queryClient.invalidateQueries({ queryKey: ["whatsapp-messages", selectedNumber] });
+        body,
+      });
+    },
+    onSuccess: (_, { wpNumber }) => {
+      if (wpNumber === selectedNumber) {
+        setDraft("");
+        setAttachment(null);
+        setSendError("");
+      }
+      queryClient.invalidateQueries({ queryKey: ["whatsapp-messages", wpNumber] });
       queryClient.invalidateQueries({ queryKey: ["whatsapp-contacts"] });
       queryClient.invalidateQueries({ queryKey: ["dashboard-stats"] });
     },
@@ -162,9 +244,20 @@ export function WhatsAppPage() {
   const handleSend = (e: FormEvent) => {
     e.preventDefault();
     const text = draft.trim();
-    if (!text || !selectedNumber) return;
+    if ((!text && !attachment) || !selectedNumber || sendMutation.isPending) return;
     setSendError("");
-    sendMutation.mutate({ wpNumber: selectedNumber, message: text });
+    sendMutation.mutate({ wpNumber: selectedNumber, message: text, media: attachment });
+  };
+
+  const handleFile = (file: File | undefined) => {
+    if (!file) return;
+    setSendError("");
+    try {
+      setAttachment(prepareAttachment(file));
+    } catch (err) {
+      setAttachment(null);
+      setSendError(err instanceof Error ? err.message : "Could not attach this file.");
+    }
   };
 
   const handleRefreshAll = () => {
@@ -178,7 +271,7 @@ export function WhatsAppPage() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-3xl sm:text-4xl font-medium text-[var(--color-ink)]">
-            WhatsApp inbox
+            Chats
           </h1>
           <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
             View guest conversations, AI concierge replies, and send staff follow-ups.
@@ -211,6 +304,14 @@ export function WhatsAppPage() {
           >
             <RefreshCw className={`h-3.5 w-3.5 ${fetchingContacts || fetchingMessages ? "animate-spin" : ""}`} />
             Refresh
+          </button>
+          <button
+            type="button"
+            onClick={() => setTemplateMode("new")}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-brand)] px-3.5 py-2 text-xs font-medium text-white hover:bg-[var(--color-brand-hover)]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New chat
           </button>
         </div>
       </div>
@@ -263,10 +364,7 @@ export function WhatsAppPage() {
                   <button
                     key={contact.id}
                     type="button"
-                    onClick={() => {
-                      setSelectedNumber(contact.wp_number);
-                      setSendError("");
-                    }}
+                    onClick={() => selectContact(contact.wp_number)}
                     className={`flex w-full items-start gap-3 px-4 py-3.5 text-left transition ${
                       isActive ? "bg-[var(--color-brand-soft)]/70" : "hover:bg-[var(--color-canvas)]"
                     }`}
@@ -356,7 +454,7 @@ export function WhatsAppPage() {
                 <div className="flex items-center gap-3 min-w-0">
                   <button
                     type="button"
-                    onClick={() => setSelectedNumber(null)}
+                    onClick={() => selectContact(null)}
                     aria-label="Back to conversations"
                     className="rounded-lg p-1.5 text-[var(--color-ink-muted)] hover:bg-[var(--color-surface-muted)] md:hidden"
                   >
@@ -373,6 +471,14 @@ export function WhatsAppPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTemplateMode("reply")}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[var(--color-surface-muted)]"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    Send template
+                  </button>
                   <Link
                     to="/bookings?new=1"
                     className="rounded-lg border border-[var(--color-border)] px-3 py-1.5 text-xs font-medium text-[var(--color-ink)] hover:bg-[var(--color-surface-muted)]"
@@ -465,7 +571,7 @@ export function WhatsAppPage() {
                               </>
                             )}
                           </div>
-                          <div className="whitespace-pre-wrap break-words">{msg.content || "—"}</div>
+                          <MessageBody content={msg.content} />
                           <div
                             className={`mt-1 text-right text-[10px] tabular-nums ${
                               isUser || isBot ? "text-[var(--color-ink-muted)]" : "text-white/75"
@@ -489,30 +595,97 @@ export function WhatsAppPage() {
               )}
 
               {/* Composer */}
-              <form
-                onSubmit={handleSend}
-                className="flex items-center gap-2 border-t border-[var(--color-border)] bg-white p-3"
-              >
-                <input
-                  type="text"
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  placeholder="Write a WhatsApp reply (turns auto-bot off for this guest)..."
-                  className="flex-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-canvas)] px-3.5 py-2 text-sm focus:border-[var(--color-brand)] focus:bg-white focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={!draft.trim() || sendMutation.isPending}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-brand)] px-4 py-2 text-sm font-medium text-white transition hover:bg-[var(--color-brand-hover)] disabled:opacity-50"
+              {sessionExpired ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--color-border)] bg-[var(--color-amber-soft)] px-4 py-3">
+                  <p className="flex items-center gap-2 text-sm text-[var(--color-amber-ink)]">
+                    <Clock className="h-4 w-4 shrink-0" />
+                    No guest message in the last 24 hours. Send a template to continue this chat.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setTemplateMode("reply")}
+                    className="rounded-lg bg-[var(--color-brand)] px-4 py-2 text-sm font-medium text-white hover:bg-[var(--color-brand-hover)]"
+                  >
+                    Choose template
+                  </button>
+                </div>
+              ) : (
+                <form
+                  onSubmit={handleSend}
+                  className="border-t border-[var(--color-border)] bg-white p-3"
                 >
-                  <Send className="h-4 w-4" />
-                  {sendMutation.isPending ? "Sending..." : "Send"}
-                </button>
-              </form>
+                  {attachment && (
+                    <div className="mb-2 flex items-center gap-2 rounded-lg bg-[var(--color-surface-muted)] px-3 py-2 text-xs text-[var(--color-ink)]">
+                      <Paperclip className="h-3.5 w-3.5 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate">{attachment.file.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => setAttachment(null)}
+                        aria-label="Remove attachment"
+                        className="rounded p-1 hover:bg-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept={MEDIA_ACCEPT}
+                      className="hidden"
+                      onChange={(e) => {
+                        handleFile(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      aria-label="Attach a file"
+                      title="Attach a file"
+                      className="rounded-lg border border-[var(--color-border)] p-2 text-[var(--color-ink-muted)] hover:bg-[var(--color-surface-muted)]"
+                    >
+                      <Paperclip className="h-4 w-4" />
+                    </button>
+                    <input
+                      type="text"
+                      aria-label="Message"
+                      value={draft}
+                      onChange={(e) => setDraft(e.target.value)}
+                      placeholder={
+                        attachment
+                          ? "Add a caption (optional)"
+                          : "Write a WhatsApp reply (turns auto-bot off for this guest)..."
+                      }
+                      className="min-w-0 flex-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-canvas)] px-3.5 py-2 text-sm focus:border-[var(--color-brand)] focus:bg-white focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={(!draft.trim() && !attachment) || sendMutation.isPending}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--color-brand)] px-4 py-2 text-sm font-medium text-white transition hover:bg-[var(--color-brand-hover)] disabled:opacity-50"
+                    >
+                      <Send className="h-4 w-4" />
+                      {sendMutation.isPending ? "Sending..." : "Send"}
+                    </button>
+                  </div>
+                </form>
+              )}
             </>
           )}
         </section>
       </div>
+
+      <SendTemplateModal
+        open={templateMode !== null}
+        wpNumber={templateMode === "reply" ? selectedNumber : null}
+        recipientName={selectedContact?.wp_name}
+        onClose={() => setTemplateMode(null)}
+        onSent={(wpNumber) => {
+          setTemplateMode(null);
+          if (wpNumber !== selectedNumber) selectContact(wpNumber);
+        }}
+      />
 
       <ConfirmDialog
         open={clearConfirmOpen}
