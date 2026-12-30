@@ -319,110 +319,109 @@ def get_booking_message(result: dict) -> str:
     if not result["success"]:
         reason = _readable_reason(result.get("reason", "issues"))
         return (
-            f"Sorry, we could not complete your booking. {reason}\n\n"
-            "Please check your details and try again, or ask to speak with our team."
+            f"We couldn't complete that booking—{reason[0].lower() + reason[1:]}\n\n"
+            "Please check the details or reply *advisor* to speak with our team."
         )
 
     booking = result["booking_data"]
+    guest_summary = f"{booking['adults']} adult(s)" + (
+        f", {booking['children']} child(ren)" if booking.get("children") else ""
+    )
     lines = [
-        "Your booking at Dawa Village is confirmed! ✅",
+        "*Booking Confirmed — Dawa Village* ✅",
         "",
-        f"*Booking ID:* {booking['id']}",
-        f"*Name:* {booking['guest_name']}",
-        f"*Contact:* {booking['contact_number']}",
-        f"*Check-in:* {booking['check_in']}",
-        f"*Check-out:* {booking['check_out']}",
-        f"*Guests:* {booking['adults']} adult(s), {booking['children']} child(ren)",
-        f"*Room(s):* {', '.join(booking['room_names'])}",
+        f"*Booking ID:* `{booking['id']}`",
+        f"*Guest:* {booking['guest_name']} ({booking['contact_number']})",
+        f"*Dates:* {booking['check_in']} → {booking['check_out']}",
+        f"*Room(s):* {', '.join(booking['room_names'])} · {guest_summary}",
     ]
     if booking.get("total_price") is not None:
-        lines.append(f"*Total price:* {booking['total_price']}")
-    lines += ["", "Please keep your booking ID. You will need it to view, change or cancel your booking."]
+        lines.append(f"*Total:* {booking['total_price']}")
+    lines += ["", "Save your *Booking ID* to view, update, or cancel anytime."]
     return "\n".join(lines)
 
 
 def get_cancellation_message(result: dict) -> str:
     if not result["success"]:
         if result.get("reason") == "issues":
-            return "Sorry, something went wrong and we could not cancel your booking. Please try again, or ask to speak with our team."
-        return "Sorry, we could not find a booking with that ID. Please check your booking ID and try again."
+            return "Sorry, we couldn't cancel that booking right now. Please try again or ask for an advisor."
+        return "We couldn't find a booking with that ID. Please double-check the 8-character ID."
 
     booking = result["booking_data"]
     return "\n".join([
-        "Your booking at Dawa Village has been cancelled.",
+        "*Booking Cancelled — Dawa Village*",
         "",
-        f"*Booking ID:* {booking['id']}",
-        f"*Name:* {booking['guest_name']}",
-        f"*Check-in:* {booking['check_in']}",
-        f"*Check-out:* {booking['check_out']}",
+        f"*Booking ID:* `{booking['id']}`",
+        f"*Guest:* {booking['guest_name']}",
+        f"*Dates:* {booking['check_in']} → {booking['check_out']}",
         f"*Room(s):* {', '.join(booking['room_names'])}",
         "",
-        "Would you like to make a new booking, or is there anything else we can help you with?",
+        "Need new dates or anything else?",
     ])
 
 
-def get_booking_info_message(result: dict, heading: str = "Here are your booking details at Dawa Village:") -> str:
+def get_booking_info_message(result: dict, heading: str = "*Booking Details — Dawa Village*") -> str:
     if not result["success"]:
         if result.get("reason") == "issues":
-            return "Sorry, something went wrong and we could not get your booking. Please try again, or ask to speak with our team."
-        return "Sorry, we could not find a booking with that ID. Please check your booking ID and try again."
+            return "Sorry, we couldn't fetch that booking right now. Please try again or ask for an advisor."
+        return "We couldn't find a booking with that ID. Please double-check the 8-character ID."
 
     booking = result["booking_data"]
+    guest_summary = f"{booking['adults']} adult(s)" + (
+        f", {booking['children']} child(ren)" if booking.get("children") else ""
+    )
     lines = [
         heading,
         "",
-        f"*Booking ID:* {booking['id']}",
-        f"*Status:* {booking['status'].capitalize()}",
-        f"*Name:* {booking['guest_name']}",
-        f"*Contact:* {booking['contact_number']}",
-        f"*Check-in:* {booking['check_in']}",
-        f"*Check-out:* {booking['check_out']}",
-        f"*Guests:* {booking['adults']} adult(s), {booking['children']} child(ren)",
-        f"*Room(s):* {', '.join(booking['room_names'])}",
+        f"*Booking ID:* `{booking['id']}` ({booking['status'].capitalize()})",
+        f"*Guest:* {booking['guest_name']} ({booking['contact_number']})",
+        f"*Dates:* {booking['check_in']} → {booking['check_out']}",
+        f"*Room(s):* {', '.join(booking['room_names'])} · {guest_summary}",
     ]
     for label, field in (
-        ("Special requests", "special_requests"),
-        ("Dining preferences", "dining_preferences"),
+        ("Requests", "special_requests"),
+        ("Dining", "dining_preferences"),
         ("Allergies", "allergies"),
-        ("Total price", "total_price"),
+        ("Total", "total_price"),
     ):
         if booking.get(field):
             lines.append(f"*{label}:* {booking[field]}")
 
     if booking["status"] == "cancelled":
-        lines += ["", "Would you like to make a new booking, or is there anything else we can help you with?"]
+        lines += ["", "Would you like to book new dates?"]
     else:
-        lines += ["", "Would you like to change anything in your booking, or is there anything else we can help you with?"]
+        lines += ["", "Need to update anything?"]
     return "\n".join(lines)
 
 
 def get_update_message(result: dict) -> str:
     if result["success"]:
-        return get_booking_info_message(result, "Your booking at Dawa Village has been updated! ✅")
+        return get_booking_info_message(result, "*Booking Updated — Dawa Village* ✅")
+    reason = _readable_reason(result.get("reason", "issues"))
     return (
-        f"Sorry, we could not update your booking. {_readable_reason(result.get('reason', 'issues'))}\n\n"
-        "Please check your details and try again, or ask to speak with our team."
+        f"We couldn't update that booking—{reason[0].lower() + reason[1:]}\n\n"
+        "Please check the details or reply *advisor* to speak with our team."
     )
 
 
 def get_available_rooms_message(result: dict) -> str:
     if not result["success"]:
         if result.get("reason") == "issues":
-            return "Sorry, something went wrong and we could not check the available rooms. Please try again, or ask to speak with our team."
-        return f"Sorry, we could not check the available rooms. {_readable_reason(result.get('reason', 'issues'))}"
+            return "Sorry, we couldn't check availability right now. Please try again or ask for an advisor."
+        return f"We couldn't check those dates. {_readable_reason(result.get('reason', 'issues'))}"
 
-    dates = f"from {result['check_in']} to {result['check_out']}"
+    dates = f"{result['check_in']} → {result['check_out']}"
     if not result["rooms"]:
-        return f"Sorry, no rooms are available {dates}. Would you like to try other dates?"
+        return f"No rooms are open for *{dates}*. Want to check different dates?"
 
-    lines = [f"Available rooms at Dawa Village {dates}:"]
+    lines = [f"*Available Rooms ({dates})*"]
     for room in result["rooms"]:
-        lines += ["", f"*{room['room_name']}* ({room['floor'].replace('_', ' ')})"]
-        if room.get("description"):
-            lines.append(room["description"])
+        floor_txt = room["floor"].replace("_", " ").title()
+        meta = [floor_txt]
         if room.get("max_guests"):
-            lines.append(f"Sleeps up to {room['max_guests']}")
+            meta.append(f"up to {room['max_guests']} guests")
         if room.get("price_per_night") is not None:
-            lines.append(f"Price per night: {room['price_per_night']}")
-    lines += ["", "Which room(s) would you like to book?"]
+            meta.append(f"{room['price_per_night']}/night")
+        lines.append(f"• *{room['room_name']}* — {' · '.join(meta)}")
+    lines += ["", "Which room would you like to book?"]
     return "\n".join(lines)
