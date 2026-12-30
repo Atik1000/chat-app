@@ -490,3 +490,73 @@ class WhatsAppBotAndWebhookTests(APITestCase):
             "/total_unread_messages",
         ):
             self.assertIn(expected_path, body)
+
+    def test_ai_special_instructions_point_10_and_whatsapp_message_polishing(self):
+        from apps.whatsapp.services.ai_agent import get_ai_instruction, polish_whatsapp_text
+
+        instruction = get_ai_instruction()
+        self.assertIn("## Special instructions", instruction)
+        for num in range(1, 11):
+            self.assertIn(f"\n{num}. ", instruction)
+        self.assertIn(
+            "10. Make responses short, no need to tell detailed reply. Short answer is beautiful.",
+            instruction,
+        )
+
+        # Markdown **bold** & # headings convert to WhatsApp *single-star* bold and cap <= 1550 chars
+        raw_reply = "### Welcome to Dawa Village\n\n\n\nWe have **Lavender** and **Mint** open tonight."
+        polished = polish_whatsapp_text(raw_reply)
+        self.assertNotIn("**", polished)
+        self.assertNotIn("###", polished)
+        self.assertNotIn("\n\n\n", polished)
+        self.assertIn("*Welcome to Dawa Village*", polished)
+        self.assertIn("*Lavender*", polished)
+
+        oversized = ("Sentence one about Dawa Village rooms. " * 60).strip()
+        capped = polish_whatsapp_text(oversized)
+        self.assertLessEqual(len(capped), 1550)
+
+        # process_webhook polishes free-form LLM text replies before sending to WhatsApp
+        store = {}
+        text_block = SimpleNamespace(type="text", text="### Hello\n\nBook **Mint** today!")
+        fake_client = SimpleNamespace(
+            messages=SimpleNamespace(create=lambda **_: SimpleNamespace(content=[text_block]))
+        )
+        sent_bodies = []
+        with patch.object(tasks, "get_data", lambda s: store.get(s, {})), \
+                patch.object(tasks, "set_data", store.__setitem__), \
+                patch.object(tasks, "get_deepseek_client", return_value=fake_client), \
+                patch.object(
+                    tasks,
+                    "send_whatsapp_message",
+                    side_effect=lambda p, h, u: sent_bodies.append(p["text"]["body"]) or {"success": True},
+                ), \
+                patch.object(tasks.process_ai_message, "delay"):
+            tasks.process_webhook.run(PAYLOAD)
+
+        self.assertEqual(sent_bodies, ["*Hello*\n\nBook *Mint* today!"])
+
+        # Deterministic booking & availability messages stay short and free of ** markdown
+        for formatted in (
+            whatsapp_api.get_booking_message(BOOKED),
+            whatsapp_api.get_booking_info_message(BOOKED),
+            whatsapp_api.get_update_message(BOOKED),
+            whatsapp_api.get_cancellation_message(BOOKED),
+            whatsapp_api.get_available_rooms_message(
+                {
+                    "success": True,
+                    "check_in": "2030-01-01",
+                    "check_out": "2030-01-03",
+                    "rooms": [
+                        {
+                            "room_name": "Mint",
+                            "floor": "first_floor",
+                            "max_guests": 2,
+                            "price_per_night": "150.00",
+                        }
+                    ],
+                }
+            ),
+        ):
+            self.assertNotIn("**", formatted)
+            self.assertLessEqual(len(formatted), 1550)

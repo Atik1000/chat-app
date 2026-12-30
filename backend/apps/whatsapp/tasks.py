@@ -18,6 +18,7 @@ from apps.whatsapp.services.ai_agent import (
     get_ai_instruction,
     get_deepseek_response_text,
     get_ds_function_tools,
+    polish_whatsapp_text,
     serialize_content_blocks,
 )
 from apps.rooms.models import Room
@@ -379,11 +380,11 @@ def process_webhook(self, payload: dict):
 
                     if result["success"]:
                         msg_body = (
-                            "Thank you! We are transferring you to our team. "
-                            "A representative of Dawa Village will reply to you here soon."
+                            "Connecting you with a Dawa Village advisor now. "
+                            "Someone from our team will reply here shortly."
                         )
                     else:
-                        msg_body = "Sorry, something went wrong and we could not transfer you to our team. Please try again."
+                        msg_body = "Sorry, we couldn't connect you right now. Please try again in a moment."
                     _send_text_and_record(sender, msg_body, headers, url)
                     message_sent_already = True
 
@@ -420,7 +421,7 @@ def process_webhook(self, payload: dict):
             if message_sent_already:
                 return "okay"
 
-            final_response = get_deepseek_response_text(message)
+            final_response = polish_whatsapp_text(get_deepseek_response_text(message))
             if final_response:
                 _send_text_and_record(sender, final_response, headers, url)
 
