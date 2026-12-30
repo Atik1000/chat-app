@@ -2,23 +2,23 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "https://dawa-village-api.vercel.app/api/$1"
+      "destination": "https://api.dawavillage.com/api/$1"
     },
     {
       "source": "/media/(.*)",
-      "destination": "https://dawa-village-api.vercel.app/media/$1"
+      "destination": "https://api.dawavillage.com/media/$1"
     },
     {
       "source": "/static/(.*)",
-      "destination": "https://dawa-village-api.vercel.app/static/$1"
+      "destination": "https://api.dawavillage.com/static/$1"
     },
     {
       "source": "/privacy",
-      "destination": "https://dawa-village-api.vercel.app/privacy"
+      "destination": "https://api.dawavillage.com/privacy"
     },
     {
       "source": "/terms",
-      "destination": "https://dawa-village-api.vercel.app/terms"
+      "destination": "https://api.dawavillage.com/terms"
     },
     {
       "source": "/(.*)",

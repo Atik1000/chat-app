@@ -1,6 +1,6 @@
 import type { WhatsAppMediaType } from "../types";
 
-// Mirrors ALLOWED_MEDIA in backend/apps/whatsapp/services/whatsapp_api.py.
+// Must match the file types and sizes the API accepts.
 const MEDIA_BY_EXTENSION: Record<string, { kind: WhatsAppMediaType; mime: string }> = {
   jpg: { kind: "image", mime: "image/jpeg" },
   jpeg: { kind: "image", mime: "image/jpeg" },

@@ -2,7 +2,6 @@
 .env
 .env.*
 !.env.example
-backend/.env
 frontend/.env
 *.pem
 *.key
@@ -41,37 +40,6 @@ coverage/
 .vite/
 .cache/
 *.tsbuildinfo
-
-# Python / Django / Celery
-__pycache__/
-*.py[cod]
-*$py.class
-*.egg-info/
-.eggs/
-.venv/
-venv/
-env/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-htmlcov/
-celerybeat-schedule*
-*.sqlite3
-*.sqlite3-journal
-backend/staticfiles/
-backend/media/
-
-# Docker local overrides
-compose.override.yaml
-docker-compose.override.yml
-
-# Flutter / Dart (legacy safety)
-.dart_tool/
-.flutter-plugins
-.flutter-plugins-dependencies
-.packages
-.pub-cache/
 
 # Local AI tool settings
 .claude/settings.local.json
