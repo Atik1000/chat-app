@@ -7,6 +7,8 @@ from uuid import uuid4
 import httpx
 from django.conf import settings
 
+from config.media_storage import public_media_url, save_media
+
 logger = logging.getLogger("whatsapp-bot")
 
 ALLOWED_MEDIA = {
@@ -150,23 +152,18 @@ def validate_media_file(media_type: str, filename: str, content_type: str) -> st
 
 
 def save_whatsapp_media(uploaded_file, media_type: str) -> str:
+    """Validate and store an outgoing file, returning its public URL."""
     extension = validate_media_file(
         media_type=media_type,
         filename=uploaded_file.name,
         content_type=uploaded_file.content_type or "",
     )
-    target_dir = Path(settings.MEDIA_ROOT) / "whatsapp_media"
-    target_dir.mkdir(parents=True, exist_ok=True)
     filename = f"{uuid4().hex}{extension}"
-    with open(target_dir / filename, "wb") as destination:
-        for chunk in uploaded_file.chunks():
-            destination.write(chunk)
-    return filename
+    url = save_media("whatsapp_media", filename, uploaded_file.read(), uploaded_file.content_type)
+    return public_media_url(url)
 
 
 def download_whatsapp_media(media_id: str) -> str:
-    target_dir = Path(settings.MEDIA_ROOT) / "whatsapp_media"
-    target_dir.mkdir(parents=True, exist_ok=True)
     headers = {"Authorization": f"Bearer {settings.ACCESS_TOKEN}"}
     metadata_url = f"https://graph.facebook.com/{settings.WHATSAPP_GRAPH_VERSION}/{media_id}"
 
@@ -178,15 +175,10 @@ def download_whatsapp_media(media_id: str) -> str:
         mime_type = meta.get("mime_type")
         extension = mimetypes.guess_extension(mime_type or "") or ".bin"
         filename = f"{uuid4().hex}{extension}"
-        file_path = target_dir / filename
+        media_resp = client.get(media_url, headers=headers, follow_redirects=True)
+        media_resp.raise_for_status()
 
-        with client.stream("GET", media_url, headers=headers, follow_redirects=True) as media_resp:
-            media_resp.raise_for_status()
-            with open(file_path, "wb") as out:
-                for chunk in media_resp.iter_bytes():
-                    out.write(chunk)
-
-    return f"{settings.PUBLIC_BASE_URL}{settings.MEDIA_URL}whatsapp_media/{filename}"
+    return public_media_url(save_media("whatsapp_media", filename, media_resp.content, mime_type))
 
 
 def create_media_payload(wp_number: str, media_type: str, media_url: str, caption: str | None = None):

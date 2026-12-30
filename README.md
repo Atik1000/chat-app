@@ -40,8 +40,18 @@ cd backend
 ```bash
 cd frontend
 npm install
-npm run dev   # http://localhost:5173 (proxies /api, /media, /static to :8000)
+npm run dev   # http://localhost:5173 (proxies /api to the hosted API)
 ```
+The dev server uses the live API at https://dawa-village-dashboard.vercel.app, so changes and WhatsApp messages are real.
+To use a local backend, set `API_PROXY_TARGET=http://127.0.0.1:8000` in `frontend/.env.local`.
+
+## Uploads on Vercel
+Vercel's filesystem is read-only, so room photos and WhatsApp files need a Blob store:
+1. In the Vercel project for `backend/`, open **Storage**, create a **Blob** store with **public** access, and connect it to the project.
+2. Redeploy. Vercel adds the credentials and uploads switch to Blob automatically.
+
+Without a store, uploads on Vercel return a 503 with an explanation. Local and Docker setups keep using `backend/media`.
+Public access is required because Meta fetches the files by URL.
 
 ## Key Features & Role Rules
 - **Single Owner RBAC:** PostgreSQL partial unique constraint (`unique_single_owner`) guarantees exactly one `owner`.

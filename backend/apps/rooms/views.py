@@ -2,7 +2,6 @@ from datetime import date, timedelta
 from pathlib import Path
 from uuid import uuid4
 
-from django.conf import settings
 from django.db.models import Prefetch
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -14,6 +13,7 @@ from rest_framework.response import Response
 
 from apps.bookings.models import Booking
 from config.cache_utils import build_cache_key, cached_get, cached_set
+from config.media_storage import delete_media, save_media
 
 from .filters import RoomFilter
 from .models import Room
@@ -296,18 +296,10 @@ class RoomViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-        target_dir = Path(settings.MEDIA_ROOT) / "room_images"
-        target_dir.mkdir(parents=True, exist_ok=True)
-
         images = list(room.images or [])
         for uploaded in files:
-            ext = Path(uploaded.name).suffix.lower()
-            filename = f"{uuid4().hex}{ext}"
-            file_path = target_dir / filename
-            with open(file_path, "wb") as destination:
-                for chunk in uploaded.chunks():
-                    destination.write(chunk)
-            images.append(f"{settings.MEDIA_URL}room_images/{filename}")
+            filename = f"{uuid4().hex}{Path(uploaded.name).suffix.lower()}"
+            images.append(save_media("room_images", filename, uploaded.read(), uploaded.content_type))
 
         room.images = images
         room.save(update_fields=["images", "updated_at"])
@@ -320,7 +312,7 @@ class RoomViewSet(viewsets.ModelViewSet):
     )
     @action(detail=True, methods=["post"], url_path="remove-image")
     def remove_image(self, request, pk=None):
-        """Remove a specific image URL from a room and delete the local file if stored under MEDIA_ROOT/room_images."""
+        """Remove a specific image URL from a room and delete the stored file if it was uploaded here."""
         room = self.get_object()
         serializer = RoomImageRemoveSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -334,16 +326,7 @@ class RoomViewSet(viewsets.ModelViewSet):
         room.images = images
         room.save(update_fields=["images", "updated_at"])
 
-        prefix = f"{settings.MEDIA_URL}room_images/"
-        if image_url.startswith(prefix):
-            room_images_dir = (Path(settings.MEDIA_ROOT) / "room_images").resolve()
-            candidate = (room_images_dir / Path(image_url[len(prefix):]).name).resolve()
-            if candidate.parent == room_images_dir and candidate.is_file():
-                try:
-                    candidate.unlink()
-                except OSError:
-                    pass
-
+        delete_media("room_images", image_url)
         return Response(self.get_serializer(room).data)
 
     def destroy(self, request, *args, **kwargs):
