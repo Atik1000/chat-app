@@ -2,8 +2,10 @@
 
 **Base URL (Docker):** `http://localhost:3000` (proxies to Django `:8000`)  
 **Direct Backend URL:** `http://localhost:8000`  
-**Interactive Swagger UI:** `/api/docs/`  
-**ReDoc Documentation:** `/api/redoc/`  
+**Live Cloud Dashboard (Vercel):** `https://dawa-village-dashboard.vercel.app`  
+**Live Cloud Backend API (Vercel):** `https://dawa-village-api.vercel.app`  
+**Interactive Swagger UI:** `/api/docs/` (`https://dawa-village-api.vercel.app/api/docs/`)  
+**ReDoc Documentation:** `/api/redoc/` (`https://dawa-village-api.vercel.app/api/redoc/`)  
 **Raw OpenAPI 3 Schema:** `/api/schema/`
 
 > **Authentication:** All `/api/v1/*` endpoints (except `/api/v1/auth/login/` and `/api/v1/auth/refresh/`) require a JWT Bearer token:  
@@ -115,7 +117,8 @@ Creates a new room.
   - `is_bookable` (`boolean`, optional): Whether the room accepts new bookings.
   - `is_active` (`boolean`, optional, default `true`): Soft visibility flag.
   - `images` (`string[]`, optional): Array of photo URLs (supports multiple photos).
-  - `active_bookings_count` (`integer`, read-only): Count of distinct active upcoming bookings locking this room.
+  - `active_bookings_count` (`integer`, read-only): Count of distinct non-cancelled bookings occupying nights `>= today` (`Africa/Kampala` local date).
+  - `is_occupied_today` (`boolean`, read-only): Whether this room has an active non-cancelled guest stay tonight (`Africa/Kampala` local date).
 
 ### `GET /api/v1/rooms/<id>/` | `PATCH/PUT /api/v1/rooms/<id>/`
 Retrieve or update a single room.
@@ -290,19 +293,30 @@ Sends a WhatsApp message from the staff dashboard (supports `multipart/form-data
 Checks whether the guest sent a message within the specified minutes window (useful for Meta's 24-hour customer-care window).
 
 ### `GET/POST /api/v1/whatsapp/templates/` & `POST /api/v1/whatsapp/templates/send/` (aliases: `/api/v1/whatsapp/send-template-message/` and `/send_template_message`)
-Manages approved WhatsApp message templates and sends template messages via Meta Cloud API.
-- Normalizes `wp_number` (strips spaces, `+`, parentheses, dashes) and validates E.164 digits (`400 Bad Request` if invalid).
-- Supports both 0-parameter templates (`template_parameters: []`, omits empty `components`) and parameterized templates.
-- Automatically creates the `WhatsAppUser` if not yet in DB, stores the outbound template in chat history (`role="admin"`), resets `unread_message_count = 0`, and turns off `auto_bot_reply`.
+Manages approved WhatsApp message templates and sends template messages via Meta Cloud API (100% backwards-compatible with `main` branch `/send_template_message`).
+- **`POST` Request fields (`SendTemplateMessage`):**
+  - `wp_number` (`string`, required): Recipient WhatsApp phone number (e.g., `"+256 700 123456"` or `"256700123456"`). Automatically normalized (strips spaces, `+`, parentheses, dashes) and validated as 7–15 E.164 digits (`400 Bad Request` if invalid).
+  - `template_name` (`string`, required): Approved Meta WhatsApp template name (e.g., `"hello_world"`, `"dawa_booking_notification"`).
+  - `language_code` (`string`, optional, default `"en"`): Meta language code (e.g., `"en"`, `"en_US"`).
+  - `template_parameters` (`string[]`, optional, default `[]`): Ordered body text variable values. Supports both 0-parameter templates (omits empty `components` block cleanly) and multi-parameter templates.
+- **Behavior & Response (`200 OK`):**
+  - Calls Meta Graph API `/messages` with `type: "template"`.
+  - Automatically creates the `WhatsAppUser` if not yet in DB, stores the outbound template record in chat history (`role="admin"`), resets `unread_message_count = 0`, and sets `auto_bot_reply = false`.
+  - Returns `{ "status": "sent", "wp_number": "<normalized>", "template_name": "<name>", "response": { ... } }`, or upstream Graph error (`502` / Graph HTTP status) without storing a fake history item if sending fails.
+
+### AI Concierge Tool Enhancements (`apps/whatsapp/services/ai_agent.py` & `tasks.py`)
+- **`check_out` OR `nights` Booking Flow:** Guests chatting on WhatsApp can specify either an explicit `check_out` date (`YYYY-MM-DD`) **or** `nights` (`integer >= 1`, automatically computing `check_out = check_in + nights`).
+- **Room Gallery & Photo Replies:** Supports `show_gallery` and room photo cards whenever guests ask to see room images or recommendations.
+- **Admin WhatsApp Booking Alert (`BOOKING_NOTIFY_NUMBER`):** Whenever the AI creates a booking and `BOOKING_NOTIFY_NUMBER` is configured, sends Meta template `BOOKING_NOTIFY_TEMPLATE_NAME` (default `"dawa_booking_notification"`) with all 7 booking parameters + creates an in-app `BookingNotification`.
 
 ### `GET /privacy` & `GET /terms`
 Static legal pages required by Meta App Review.
 
 ---
 
-## 8. Edge-Case Coverage Summary
+## 8. Edge-Case & Performance Optimization Summary
 
-| Area | Edge Case | Status |
+| Area | Edge Case / Optimization | Status |
 |---|---|---|
 | Auth / RBAC | Strictly 1 owner enforced at DB level (`unique_single_owner`) | Enforced & Tested |
 | Auth / RBAC | Owner cannot edit other admins (`405`) or delete owner (`400`) | Enforced & Tested |
@@ -314,13 +328,18 @@ Static legal pages required by Meta App Review.
 | Rooms | Multiple image upload (`images`) with live UI preview & 5 MB / format check | Enforced & Tested |
 | Rooms | Safe local image removal (`remove-image`, path-traversal safe) | Enforced & Tested |
 | Rooms | Delete room with active bookings blocked (`409 Conflict`) | Enforced & Tested |
+| Rooms / Stays | `active_bookings_count` & `is_occupied_today` use `Africa/Kampala` `localdate()` | Enforced & Tested |
 | Bookings | Race-condition double booking blocked by PostgreSQL `UniqueConstraint` | Enforced & Tested |
 | Bookings | Past `check_in`, `check_out <= check_in`, `adults < 1`, `children < 0` rejected | Enforced & Tested |
 | Bookings | Guest count exceeding combined room `max_guests` rejected | Enforced & Tested |
 | Bookings | Paused rooms rejected for new bookings & hidden from AI tool enum | Enforced & Tested |
 | Bookings | Back-to-back bookings allowed; cancel is idempotent & frees room nights | Enforced & Tested |
-| WhatsApp | Duplicate webhook `msg_id` ignored via `ProcessedMessageId` | Enforced & Tested |
-| WhatsApp | Invalid verify token returns `403` | Enforced & Tested |
-| WhatsApp | `config` endpoint never exposes secret tokens/keys | Enforced & Tested |
-| WhatsApp | Failed Meta send returns error without storing fake admin message | Enforced & Tested |
-| WhatsApp | Opening chat resets `unread_message_count = 0`; clear history resets unread | Enforced & Tested |
+| Calendar | `calendar` matrix distinguishes `booked`, `pending` (`open`), `available`, `paused`, check-in/out in 2 SQL queries | Enforced & Tested |
+| Notifications | In-app `BookingNotification` + `BOOKING_NOTIFY_NUMBER` WhatsApp admin template alert | Enforced & Tested |
+| WhatsApp | Duplicate & batched webhook `msg_id` handled safely via `ProcessedMessageId` + atomic `F("unread_message_count") + 1` | Enforced & Tested |
+| WhatsApp | Invalid verify token returns `403`; `config` never exposes secret tokens/keys | Enforced & Tested |
+| WhatsApp | `send_template_message` normalizes phone digits, rejects invalid phones (`400`), supports 0-param & multi-param templates | Enforced & Tested |
+| WhatsApp | `total_unread_messages` returns total unread messages, contacts with unread, and unread booking notifications | Enforced & Tested |
+| WhatsApp | `reset` & `DELETE .../messages/` wipe both PostgreSQL messages and Redis AI memory (`dawa_wa:data:<wp_number>`) | Enforced & Tested |
+| WhatsApp AI | AI `create_booking` accepts either `check_out` OR `nights` | Enforced & Tested |
+| ORM / Caching | Zero N+1 (`Booking.objects.with_related()` + `Prefetch(Room.objects.with_active_stats())`), composite B-tree indexes, and O(1) namespace-versioned Redis/LocMem cache invalidation | Enforced & Tested |

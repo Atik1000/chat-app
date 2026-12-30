@@ -1,119 +1,91 @@
-# Dawa Village — Migration Status Report (DRF + PostgreSQL + React + Docker)
+# Dawa Village — Migration & Backend Upgrade Status Report
 
-**তারিখ:** 29 December 2026  
-**Branch:** `feat/drf-postgres-migration` (`main` branch সম্পূর্ণ অক্ষত রাখা হয়েছে)  
-**প্রজেক্ট লোকেশন:** `/Users/roni/Desktop/timothy_dawa_village`
+**সর্বশেষ আপডেট:** 30 December 2026  
+**Branch:** `feat/drf-postgres-migration` (`main` branch ও প্রোডাকশন Meta webhook `https://dawa.manygym.com/webhook` সম্পূর্ণ অক্ষত রাখা হয়েছে)  
+**প্রজেক্ট লোকেশন:** `/Users/roni/Desktop/timothy_dawa_village`  
+**লাইভ ক্লাউড ডেমো (Vercel + Supabase PostgreSQL):**
+- **Frontend Dashboard:** `https://dawa-village-dashboard.vercel.app`
+- **Backend API:** `https://dawa-village-api.vercel.app`
+- **Swagger UI:** `https://dawa-village-api.vercel.app/api/docs/`
+- **ReDoc UI:** `https://dawa-village-api.vercel.app/api/redoc/`
 
 ---
 
 ## ১. কি কি করা হয়েছে (Completed)
 
-### ক. Git, Skills ও এনভায়রনমেন্ট
-- `main` ব্রাঞ্চ থেকে আলাদা ব্রাঞ্চ `feat/drf-postgres-migration` তৈরি করা হয়েছে।
-- প্রজেক্টের বেস্ট প্র্যাকটিসের জন্য ১০টি স্কিল গ্লোবালি ইনস্টল ও ব্যবহার করা হয়েছে:
+### ক. Git, Skills ও Cloud Architecture
+- `main` ব্রাঞ্চ থেকে আলাদা ব্রাঞ্চ `feat/drf-postgres-migration`-এ পুরো প্রজেক্টটি **Django 5.2 + DRF + PostgreSQL + Celery + Redis + React 19 (TypeScript + Tailwind v4) + Docker**-এ রূপান্তর করা হয়েছে।
+- প্রজেক্টের বেস্ট প্র্যাকটিসের জন্য ব্যবহার করা স্কিলসমূহ:
   - `django-patterns`, `django-security`, `django-tdd`, `django-celery`, `django-expert`
-  - `postgresql-table-design`
+  - `postgresql-table-design`, `supabase-postgres-best-practices`, `supabase`
   - `docker-compose-patterns`, `docker-build-strategies`
   - `frontend-design`, `vercel-react-best-practices`
-- লোকাল PostgreSQL (`dawa_village`) ডাটাবেস তৈরি, মাইগ্রেশন এবং প্রাথমিক ডাটা সিড (`seed_dawa`) সম্পন্ন হয়েছে।
+- লোকাল PostgreSQL (`dawa_village`) এবং লাইভ **Supabase PostgreSQL (`vskhckntrhffunsjtcjw`)** উভয় ডাটাবেসেই সব মাইগ্রেশন (`whatsapp.0002`, `bookings.0002` সহ) ও সিড ডাটা (`seed_dawa`) প্রয়োগ করা হয়েছে।
 
-### খ. Backend — Django REST Framework + PostgreSQL (`backend/`)
+### খ. Core Backend Modules (`backend/`)
 - **`apps/accounts` (Auth & Single-Owner RBAC):**
-  - ইমেইল-ভিত্তিক কাস্টম `AdminUser` মডেল (`owner` / `admin` রোল)।
-  - PostgreSQL partial unique constraint (`unique_single_owner`) দিয়ে নিশ্চিত করা হয়েছে যাতে **একটির বেশি Owner** কখনো তৈরি না হয়।
-  - SimpleJWT (token rotation + logout blacklist)।
-  - `GET/PATCH /api/v1/auth/me/` — নিজের নাম, ইমেইল এবং পাসওয়ার্ড (`current_password` যাচাইসহ) পরিবর্তনের সুবিধা।
-  - `AdminUserViewSet` — শুধুমাত্র `GET`, `POST`, `DELETE` সাপোর্টেড (`PUT`/`PATCH` বন্ধ; অন্য অ্যাডমিনের তথ্য এডিট করা যায় না)।
-  - অ্যাডমিন ডিলিট শুধুমাত্র **Owner** করতে পারবে, এবং Owner নিজেকে ডিলিট করতে পারবে না।
+  - ইমেইল-ভিত্তিক কাস্টম `AdminUser` মডেল (`owner` / `admin` রোল) + PostgreSQL partial unique constraint (`unique_single_owner`)।
+  - SimpleJWT (token rotation + logout blacklist) এবং `GET/PATCH /api/v1/auth/me/` (নিজের নাম, ইমেইল ও `current_password` যাচাইসহ পাসওয়ার্ড আপডেট)।
+  - শুধুমাত্র **Owner** অন্য অ্যাডমিন ডিলিট করতে পারবে; কেউ অন্য অ্যাডমিনের তথ্য এডিট করতে পারবে না (`405 Method Not Allowed`)।
 - **`apps/hotel` (Basic Hotel Info):**
-  - সিঙ্গেলটন `HotelProfile` মডেল (`id=1`): Villa name, Address, Google location, OpenStreetMap location, Opening hours, **WhatsApp Business number (`+256 200 904000`)**, About (বড় টেক্সট), একাধিক Website/Social links।
-  - `GET/PUT/PATCH /api/v1/hotel/` এন্ডপয়েন্ট।
-  - `seed_dawa` কমান্ড: ডিফল্ট Owner (`owner@dawavillage.com` / `Owner@12345`), হোটেল প্রোফাইল ও ১৭টি সোশ্যাল লিংক এবং ৬টি রুম (`Aloe`, `Ginger`, `Lemongrass`, `Lavender`, `Mint`, `Rosemary`) সিড করে।
-- **`apps/rooms` (Rooms Management):**
-  - `Room` মডেল ও `RoomViewSet`: List, Details, Create, Edit, Delete।
-  - Availability টগল (`open` / `paused`) — `PATCH /api/v1/rooms/<id>/availability/`।
-  - ইমেজ আপলোড — `POST /api/v1/rooms/<id>/upload-image/`।
-  - সক্রিয় বুকিং থাকলে রুম ডিলিটে `409 Conflict` সুরক্ষা।
-- **`apps/bookings` (Bookings & Double-Booking Prevention):**
-  - `Booking` (`source`: `whatsapp` / `manual`, `check_out > check_in` DB CheckConstraint) এবং `BookingRoomNight` (`UniqueConstraint(fields=["room", "night"])`)।
-  - `@transaction.atomic` ট্রানজাকশনের মাধ্যমে PostgreSQL লেভেলে ডাবল-বুকিং সম্পূর্ণ প্রতিরোধ।
-  - `BookingViewSet`: List, Details, Manual Creation, Update, Delete, Cancel, এবং Available Rooms চেক।
-- **`apps/whatsapp` (WhatsApp AI Chatbot + Celery):**
-  - `WhatsAppUser`, `WhatsAppMessage`, `ProcessedMessageId` (ডুপ্লিকেট মেসেজ প্রতিরোধ), এবং `WhatsAppTemplate`।
-  - Meta WhatsApp Cloud API ইন্টিগ্রেশন, ক্যারousel মেসেজ ও ৭টি AI টুল (`create_booking`, `cancel_booking`, `show_booking_info`, `update_booking`, `show_available_rooms`, `transfer_to_human`, `show_gallery`)।
-  - **ডাইনামিক সিঙ্ক:** ড্যাশবোর্ডে `HotelProfile` বা রুমের `open`/`paused` স্ট্যাটাস পরিবর্তন করলে তা সরাসরি WhatsApp AI চ্যাটবটের সিস্টেম প্রম্পট ও টুল স্কিমায় আপডেট হয়।
-  - `GET /api/v1/whatsapp/config/` এন্ডপয়েন্ট (ব্যবসায়িক নাম্বার `+256 200 904000`, webhook URL, এবং টোকেন কনফিগারড কিনা তার সেফ স্ট্যাটাস দেখায় — কোনো সিক্রেট এক্সপোজ করে না)।
-  - `GET /api/v1/whatsapp/contacts/` এন্ডপয়েন্টে প্রতিটি কন্ট্যাক্টের সর্বশেষ মেসেজ প্রিভিউ, রোল, সময় ও মোট মেসেজ সংখ্যা যোগ করা হয়েছে।
-  - `POST /api/v1/whatsapp/send/`-এ Meta API এরর হ্যান্ডলিং ঠিক করা হয়েছে।
-  - Meta-compatible `/webhook`, `/privacy`, `/terms` এবং `/api/v1/dashboard/stats/`।
-- **API Documentation (`drf-spectacular`):**
-  - Swagger UI: `/api/docs/`
-  - ReDoc: `/api/redoc/`
-  - OpenAPI 3 Schema: `/api/schema/`
-  - `spectacular --validate --fail-on-warn` → **0 warnings, 0 errors**।
-- **Static Assets:** পুরোনো `static/` থেকে `privacy.html`, `terms.html` এবং `villa_pictures/a1..a8.webp` `backend/static/`-এ সংরক্ষণ করা হয়েছে।
+  - সিঙ্গেলটন `HotelProfile` মডেল (`id=1`, ক্যাশড + ইনস্ট্যান্ট ইনভ্যালিডেশন): Villa name, Address, Google location, OpenStreetMap location, Opening hours, WhatsApp Business number (`+256 200 904000`), About, এবং একাধিক Website/Social links।
+- **`apps/rooms` (Rooms, Multi-Image & Active Stays Stats):**
+  - `Room` মডেল ও `RoomViewSet`: List, Details, Create, Edit, Delete (`409 Conflict` যদি অ্যাক্টিভ বুকিং থাকে), এবং Availability টগল (`open` / `paused`)।
+  - **একাধিক ছবি (Multiple Images):** `POST /api/v1/rooms/<id>/upload-image/` (একসাথে একাধিক ফাইল আপলোড, `.jpg/.jpeg/.png/.webp`, সর্বোচ্চ 5 MB) এবং `POST /api/v1/rooms/<id>/remove-image/`।
+  - **`active_bookings_count` ও `is_occupied_today`:** `Africa/Kampala` লোকাল তারিখ (`timezone.localdate()`) অনুযায়ী এক কুয়েরিতে অ্যানোটেট করা (`RoomQuerySet.with_active_stats()`)।
+- **`apps/bookings` (Bookings, Calendar View, Active Stays & Notifications):**
+  - **ডাবল-বুকিং প্রতিরোধ:** `BookingRoomNight` (`UniqueConstraint(fields=["room", "night"])`) ও `@transaction.atomic`-এর মাধ্যমে রেস-কন্ডিশন ও ডাবল বুকিং সম্পূর্ণ ব্লক।
+  - **Calendar Occupancy API (`GET /api/v1/bookings/calendar/`):** মাত্র **২টি SQL কুয়েরিতে** (ক্যাশড) যেকোনো তারিখ রেঞ্জের জন্য কোন দিন কোন রুম `booked` (confirmed), `pending` (`open`), `available`, নাকি `paused` আছে—তার রুম-বাই-ডেট টাইমলাইন, চেক-ইন/চেক-আউট মার্কার এবং ডেইলি সামারি রিটার্ন করে।
+  - **Active Stays API (`GET /api/v1/bookings/active-stays/`):** আজ রাতে কারা ভিলায় অবস্থান করছেন (`in_house_stays`), আজ কাদের চেক-ইন (`checking_in_today`), আজ কাদের চেক-আউট (`checking_out_today`), আপকামিং বুকিং সংখ্যা (`upcoming_count`) এবং কনফার্মেশনের অপেক্ষায় থাকা পেন্ডিং বুকিং (`pending_stays`) দেখায়।
+  - **Booking Notifications (`BookingNotification` মডেল ও API):** বুকিং তৈরি, আপডেট, কনফার্ম বা ক্যান্সেল হলে অটোমেটিক ইন-অ্যাপ নোটিফিকেশন তৈরি হয়:
+    - `GET /api/v1/bookings/notifications/` (`?is_read=`, `?event_type=`, `?booking_id=`)
+    - `GET /api/v1/bookings/notifications/unread-count/`
+    - `POST /api/v1/bookings/notifications/<id>/mark-read/`
+    - `POST /api/v1/bookings/notifications/mark-all-read/`
+  - **Dashboard Income & Analytics Reports:** `GET /api/v1/dashboard/stats/`, `GET /api/v1/dashboard/reports/?days=30|90|365|all`, এবং CSV এক্সপোর্ট (`GET /api/v1/dashboard/reports/export/`)।
 
-### গ. Frontend — React 19 + TypeScript + Tailwind CSS v4 (`frontend/`)
-- **পেজসমূহ:**
-  - `LoginPage` (Login / Logout)
-  - `DashboardPage` (স্ট্যাটিসটিকস ও কুইক ওভারভিউ)
-  - `RoomsPage` & `RoomDetailPage` (List, Details, Create, Edit, `open`/`paused` টগল, Delete)
-  - `BookingsPage` & `BookingDetailPage` (List, Details, Manual Creation, Update, Delete)
-  - `WhatsAppPage` (`/whatsapp` — স্প্লিট-পেইন চ্যাট ও হিস্ট্রি ইনবক্স, WhatsApp Business number `+256 200 904000` ও API স্ট্যাটাস ব্যাজ, সার্চ, ফুল মেসেজ হিস্ট্রি, **Auto-Bot ON/OFF** টগল, **Clear History**, এবং ম্যানুয়াল রিপ্লাই কম্পোজার)
-  - `HotelInfoPage` (বেসিক ইনফো, WhatsApp Business number ও মাল্টিপল সোশ্যাল লিংক এডিট)
-  - `AdminsPage` (নতুন অ্যাডমিন যোগ, Owner-only Delete)
-  - `ProfilePage` (নিজের নাম, ইমেইল ও পাসওয়ার্ড আপডেট)
-- **কম্পোনেন্ট:** `Layout`, নেটিভ `<dialog>` ভিত্তিক `Modal` ও `ConfirmDialog`, `RoomFormModal`, `BookingFormModal`, `StatusBadge`।
-- Vite proxy (`/api`, `/media`, `/static`, `/webhook`, `/privacy`, `/terms` → `http://127.0.0.1:8000`) কনফিগার করা হয়েছে।
+### গ. Boss-এর `main` Branch (`727dfd7`) আপডেট পোর্ট ও WhatsApp AI উন্নতি
+- **`POST /send_template_message` (এবং `/api/v1/whatsapp/templates/send/`, `/api/v1/whatsapp/send-template-message/`):**
+  - ফোন নাম্বার নরমালাইজেশন ও E.164 ভ্যালিডেশন (`main` ব্রাঞ্চের `UnboundLocalError` বাগ ফিক্স করে ইনভ্যালিড নাম্বারে `400 Bad Request` রিটার্ন করে)।
+  - `0-parameter` ও `multi-parameter` উভয় ধরনের Meta টেমপ্লেট সাপোর্ট, অটো কন্ট্যাক্ট তৈরি, চ্যাট হিস্ট্রিতে সংরক্ষণ, `unread_message_count = 0` রিসেট এবং `auto_bot_reply = false` সেট।
+- **`GET /total_unread_messages` (এবং `/api/v1/whatsapp/total-unread-messages/`, `/api/v1/whatsapp/unread-count/`):**
+  - মোট আনরিড WhatsApp মেসেজ, কয়টি কন্ট্যাক্টে আনরিড মেসেজ আছে (`contacts_with_unread`), এবং আনরিড বুকিং নোটিফিকেশন সংখ্যা (`unread_booking_notifications`) ক্যাশসহ রিটার্ন করে।
+- **Incoming Messages Feed (`GET /api/v1/whatsapp/incoming-messages/`):**
+  - গেস্টদের পাঠানো ইনকামিং মেসেজগুলোর (`role="user"`) পেজিনেটেড ফিড (`?unread_only=true&wp_number=`), `select_related("user")` সহ।
+  - Meta ব্যাচড ওয়েবহুক পেলোডের সব মেসেজ প্রসেস এবং অ্যাটমিক `F("unread_message_count") + 1` ইনক্রিমেন্ট।
+- **Full Chat & AI Memory Reset (`POST /api/v1/whatsapp/contacts/<wp_number>/reset/` ও `DELETE .../messages/`):**
+  - PostgreSQL মেসেজ হিস্ট্রি ক্লিয়ার করার পাশাপাশি **Redis-এ থাকা AI কনভারসেশন মেমোরি (`dawa_wa:data:<wp_number>`)** ও আনরিড কাউন্ট রিসেট করে এবং চাইলে `auto_bot_reply = true` পুনরায় চালু করে।
+  - এছাড়াও `?mark_read=false` পোলিং সাপোর্ট, `POST .../mark-read/` এবং `POST /api/v1/whatsapp/contacts/mark-all-read/` যোগ করা হয়েছে।
+- **WhatsApp Admin Booking Alert (`BOOKING_NOTIFY_NUMBER`):**
+  - AI বট নতুন বুকিং তৈরি করলেই `.env`-এ সেট করা `BOOKING_NOTIFY_NUMBER`-এ Meta টেমপ্লেট (`BOOKING_NOTIFY_TEMPLATE_NAME`, ডিফল্ট `dawa_booking_notification`) পাঠায়।
+- **AI `check_out` অথবা `nights` সাপোর্ট + রুমের ছবি:**
+  - গেস্ট চেক-আউট তারিখ অথবা কত রাত (`nights`) থাকবেন—যেকোনো একটি বললেই AI বট বুকিং সম্পন্ন করতে পারে এবং রুম সাজেস্ট বা গ্যালারি চাইলে রুমের ছবি পাঠায়।
 
-### ঘ. Docker ও কনফিগারেশন
-- `backend/Dockerfile`, `backend/entrypoint.sh`, `backend/.dockerignore`
-- `frontend/Dockerfile`, `frontend/nginx.conf`, `frontend/.dockerignore`
-- `compose.yaml` (`db`, `redis`, `backend`, `celery`, `frontend` — healthchecks ও named volumes সহ)
-- `.env.example`, `README.md`, আপডেটেড `.gitignore` (`backend/staticfiles/` ও `backend/media/` ignored)।
+### ঘ. ORM N+1 এলিমিনেশন, ইনডেক্সিং ও ক্যাশিং (`backend/config/cache_utils.py`)
+- **Zero N+1 Queries:** `Booking.objects.with_related()`-এ `select_related("booked_by_user", "created_by_admin")` এবং `Prefetch("rooms", queryset=Room.objects.with_active_stats())` ব্যবহার করায় নেস্টেড রুম সিরিয়ালাইজেশনে কোনো অতিরিক্ত কুয়েরি চলে না (`CaptureQueriesContext` দিয়ে টেস্টে প্রমাণিত)।
+- **Single-Query Aggregations & Batch Fetch:** `DashboardStatsView`, `DashboardReportsView`, এবং `resolve_rooms()` এক কুয়েরিতে রূপান্তরিত।
+- **PostgreSQL B-tree Indexes:** বুকিং তারিখ/স্ট্যাটাস, নোটিফিকেশন (`is_read, -created_at`), রুম বুকিং স্ট্যাটাস ও WhatsApp আনরিড/রোল কুয়েরির জন্য নতুন কম্পোজিট ইনডেক্স যোগ করা হয়েছে।
+- **Fault-Tolerant O(1) Namespace Caching:** Redis (`RedisCache`) ও `LocMemCache` ফলব্যাকসহ `rooms`, `bookings`, `whatsapp`, `hotel` নেমস্পেস ক্যাশিং—যেকোনো রাইট অপারেশনে সাথে সাথে স্বয়ংক্রিয়ভাবে ক্যাশ ইনভ্যালিডেট হয়।
 
-### ঙ. ভেরিফিকেশন ও টেস্ট রেজাল্ট (সব পাস)
-- `manage.py check` → **0 issues**
-- `manage.py makemigrations` (`hotel.0002_hotelprofile_whatsapp_business_number`) → **Applied cleanly**
-- `manage.py spectacular --validate --fail-on-warn` → **0 warnings, 0 errors**
-- `manage.py test -v 1` → **16/16 passed**
-- `frontend`: `npm run build` (`tsc -b && vite build`) → **0 errors (627ms)**
-- **Docker Compose (`docker compose up --build -d`):**
-  - `celery` কন্টেইনারে মিসিং `packaging>=24.0` প্যাকেজ ফিক্স করে `backend/requirements.txt` আপডেট ও রিবিল্ড করা হয়েছে।
-  - ৫টি সার্ভিসই চালু ও সুস্থ: `db` (healthy), `redis` (healthy), `backend` (healthy, `:8000`), `celery` (ready, connected to Redis), `frontend` (healthy, `:3000`)।
-- **লাইভ HTTP ও API স্মোক টেস্ট (`http://localhost:3000`):**
-  - `/`, `/whatsapp`, `/api/docs/`, `/api/redoc/`, `/api/schema/`, `/privacy`, `/terms` → **200 OK**
-  - `/api/v1/whatsapp/config/`, `/api/v1/whatsapp/contacts/`, `/api/v1/hotel/`, `/api/v1/rooms/`, `/api/v1/bookings/`, `/api/v1/dashboard/stats/` → **200 OK**
-  - `/api/v1/whatsapp/config/` রেসপন্স: `business_number: "+256 200 904000"`, `credentials_configured: true`, `deepseek_configured: true`, `verify_token_configured: true`।
-- অপ্রয়োজনীয় টেম্প ফাইল (`/tmp/mwg_guides.txt`, `/tmp/dawa_schema.yml`) মুছে ফেলা হয়েছে।
+### ঙ. API Documentation ও Automated Test Suite
+- **Interactive Docs:** Swagger UI (`/api/docs/`), **ReDoc (`/api/redoc/`)**, OpenAPI 3 Schema (`/api/schema/`)।
+- **Markdown Docs:** সম্পূর্ণ এপিআই, ফিল্ড ও এজ-কেস রেফারেন্স [api_reference.md](file:///Users/roni/Desktop/timothy_dawa_village/docs/api_reference.md)-এ এবং প্রজেক্ট ওভারভিউ [project_overview.md](file:///Users/roni/Desktop/timothy_dawa_village/docs/project_overview.md)-এ আপডেট করা আছে।
+- **ভেরিফিকেশন ফলাফল:**
+  - `manage.py check` → **0 issues**
+  - `manage.py spectacular --validate --fail-on-warn` → **0 warnings, 0 errors**
+  - `manage.py test -v 2` → **29/29 tests PASSED** (RBAC, মাল্টি-থ্রেডেড ডাবল-বুকিং লক, ক্যালেন্ডার, অ্যাক্টিভ স্টে, নোটিফিকেশন, টেমপ্লেট মেসেজ, আনরিড কাউন্ট, রিসেট, N+1 কুয়েরি চেক, ক্যাশ হিট `0-query` চেক ও ReDoc টেস্ট সহ)।
 
 ---
 
-## ২. কি কি বাকি আছে (Remaining / Pending)
+## ২. এখন কি কি বাকি আছে (Remaining / Next Steps)
 
-1. **Git Commit করা:**
-   - `feat/drf-postgres-migration` ব্রাঞ্চে সব পরিবর্তন এখনো **uncommitted** আছে। `.env` যে untracked/ignored আছে তা নিশ্চিত করে ক্লিন কমিট করতে হবে।
-2. **পাবলিক HTTPS Webhook-এর সাথে লাইভ WhatsApp টেস্ট:**
-   - Meta Developer Console-এ `https://dawa.manygym.com/webhook` ও `VERIFY_TOKEN` যাচাই করে রিয়েল WhatsApp থেকে একটি মেসেজ পাঠিয়ে `/whatsapp` ইনবক্সে আসা এবং AI রিপ্লাই যাওয়া এন্ড-টু-এন্ড টেস্ট করতে হবে।
-3. **প্রোডাকশন সিকিউরিটি হার্ডেনিং:**
-   - প্রোডাকশনে `.env`-এ `DJANGO_DEBUG=false`, শক্তিশালী `DJANGO_SECRET_KEY`, শক্তিশালী PostgreSQL পাসওয়ার্ড এবং ডিফল্ট Owner পাসওয়ার্ড (`Owner@12345`) পরিবর্তন করতে হবে।
-4. **Browser-এ ভিজ্যুয়াল UI রিভিউ:**
-   - `http://localhost:3000` খুলে ড্যাশবোর্ড ও `/whatsapp` ইনবক্স একবার হাতে দেখে নেওয়া।
-
----
-
-## ৩. আর কিছু লাগবে কিনা (What Else Is Needed / Optional)
-
-### প্রোডাকশন ডিপ্লয়মেন্টের জন্য যা **অবশ্যই লাগবে**
-- একটি পাবলিক **Domain + SSL (HTTPS)** (Meta WhatsApp Webhook-এর জন্য বাধ্যতামূলক, যেমন Nginx/Caddy/Cloudflare Tunnel)।
-- সঠিক **Meta WhatsApp Cloud API** ক্রেডেনশিয়াল (`.env`-এ `ACCESS_TOKEN`, `PHONE_NUMBER_ID`, `VERIFY_TOKEN`, `PUBLIC_BASE_URL`)।
-- সক্রিয় **DeepSeek API Key** (`ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `DEEPSEEK_MODEL`)।
-- সার্ভার / VPS যেখানে **Docker & Docker Compose** চলবে (অথবা ম্যানেজড PostgreSQL + Redis)।
-
-### ঐচ্ছিক কিন্তু সুপারিশকৃত উন্নতি (Optional Enhancements)
-- **WhatsApp Inbox / Chat History UI:** ব্যাকএন্ডে মেসেজ হিস্ট্রি ও `transfer_to_human` আছে; চাইলে ফ্রন্টএন্ডে একটি চ্যাট ভিউয়ার পেজ যোগ করা যায় যাতে অ্যাডমিনরা কনভারসেশন দেখতে ও রিপ্লাই দিতে পারেন।
-- **PostgreSQL অটোমেটেড ব্যাকআপ:** প্রোডাকশনে প্রতিদিন `pg_dump` ব্যাকআপ ক্রন জব।
-- **CI/CD (GitHub Actions):** পুশ/PR-এ অটোমেটিক `manage.py test`, `spectacular --validate`, এবং `npm run build` চেক।
-- **Error Monitoring / Logging:** প্রোডাকশনে Sentry বা স্ট্রাকচার্ড লগিং।
-- **Audit Log:** কোন অ্যাডমিন কখন রুম বা বুকিং পরিবর্তন/ডিলিট করেছে তার রেকর্ড (বিশেষ করে একাধিক অ্যাডমিন থাকলে)।
-- **PR ও Merge পরিকল্পনা:** সব টেস্ট শেষে `feat/drf-postgres-migration` ব্রাঞ্চ পুশ করে `main`-এ PR করে মার্জ করা।
+1. **নতুন Backend কমিটটি GitHub-এ Push ও Vercel Redeploy:**
+   - লোকাল `feat/drf-postgres-migration` ব্রাঞ্চে সব ব্যাকএন্ড কাজ কমিট করা আছে এবং লাইভ Supabase ডাটাবেসও মাইগ্রেট করা হয়েছে। আপনি `git push` করলেই `dawa-village-api.vercel.app`-এ নতুন এন্ডপয়েন্টগুলো লাইভ ডিপ্লয় করে দেওয়া যাবে।
+2. **Frontend UI-তে নতুন Backend API গুলো যুক্ত করা (যখন আপনি বলবেন):**
+   - আপনার নির্দেশনা অনুযায়ী সর্বশেষ ধাপে ফ্রন্টএন্ডে কোনো হাত দেওয়া হয়নি। আপনি বললে ফ্রন্টএন্ডে নিচের UI গুলো যুক্ত করা যাবে:
+     - **Calendar View পেজ/ট্যাব** (`/api/v1/bookings/calendar/`)
+     - **Booking Notification Bell / Drawer** (`/api/v1/bookings/notifications/`)
+     - **Active Stays সামারি কার্ড** (`/api/v1/bookings/active-stays/`)
+     - **WhatsApp Inbox-এ Global Unread Badge, Reset AI/Chat বাটন এবং Send Template Modal** (`/total_unread_messages`, `/reset/`, `/send_template_message`)
+3. **চূড়ান্ত Production Cutover (যখন বস অনুমোদন দেবেন):**
+   - বসের রিভিউ শেষে প্রোডাকশন সার্ভারে নতুন স্ট্যাক তুলে Meta Webhook URL সুইচ করা এবং ডিফল্ট Owner পাসওয়ার্ড (`Owner@12345`) পরিবর্তন করা।

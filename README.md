@@ -49,4 +49,18 @@ npm run dev   # http://localhost:5173 (proxies /api, /media, /static to :8000)
   - Only the **Owner** can delete admin accounts (and cannot delete the owner account).
   - Nobody can edit another admin's account; each user edits their own name, email, and password via `PATCH /api/v1/auth/me/`.
 - **Double-Booking Prevention:** `BookingRoomNight` enforces a PostgreSQL unique constraint on `(room, night)` inside atomic transactions.
-- **Dynamic AI Concierge:** Updating hotel profile info or toggling rooms between `open` and `paused` immediately reflects in the WhatsApp chatbot system prompt and available-rooms tool.
+- **Calendar, Active Stays & Booking Notifications:** Room-by-date occupancy matrix (`/api/v1/bookings/calendar/`), live in-house/arrival/departure tracker (`/api/v1/bookings/active-stays/`), and in-app + WhatsApp admin booking notifications (`/api/v1/bookings/notifications/`, `BOOKING_NOTIFY_NUMBER`).
+- **WhatsApp Inbox, Templates, Unread Counters & Reset:** Full Meta Cloud API integration including `/send_template_message` (`/api/v1/whatsapp/templates/send/`), `/total_unread_messages` (`/api/v1/whatsapp/total-unread-messages/`), `/api/v1/whatsapp/incoming-messages/`, and full conversation + Redis AI memory reset (`/api/v1/whatsapp/contacts/<wp_number>/reset/`).
+- **Dynamic AI Concierge:** Updating hotel profile info or toggling rooms between `open` and `paused` immediately reflects in the WhatsApp chatbot system prompt and available-rooms tool (`check_out` or `nights`, multi-image room galleries).
+- **ORM & Cache Optimized:** Zero N+1 queries (`select_related` + `Prefetch` with annotated room stats), composite PostgreSQL B-tree indexes, and namespace-versioned Redis/LocMem caching.
+
+## Documentation & Tests
+- **Full API & Edge-Case Reference:** `docs/api_reference.md`
+- **Migration & Feature Status Report:** `docs/migration_status.md`
+- **Run Backend Checks & Tests:**
+  ```bash
+  cd backend
+  .venv/bin/python manage.py check
+  .venv/bin/python manage.py spectacular --validate --fail-on-warn
+  .venv/bin/python manage.py test -v 2
+  ```

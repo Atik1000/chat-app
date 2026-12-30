@@ -161,10 +161,12 @@ SPECTACULAR_SETTINGS = {
     "TITLE": "Dawa Village API",
     "DESCRIPTION": (
         "REST API powering the Dawa Village Admin Dashboard and AI-driven WhatsApp Booking Chatbot. "
-        "Includes JWT authentication, owner/admin RBAC, hotel profile management, room CRUD & availability, "
-        "bookings with PostgreSQL double-booking locks, and Meta WhatsApp Cloud API webhook integration."
+        "Includes JWT authentication, single-owner/admin RBAC, hotel profile management, multi-image room CRUD & "
+        "availability, bookings with PostgreSQL double-booking locks, room-by-date occupancy calendar, active stays, "
+        "in-app & WhatsApp booking notifications, income/analytics reports, and Meta WhatsApp Cloud API webhook, "
+        "template messaging, unread counters, and conversation/AI reset endpoints."
     ),
-    "VERSION": "1.0.0",
+    "VERSION": "1.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
@@ -175,10 +177,10 @@ SPECTACULAR_SETTINGS = {
         {"name": "Auth", "description": "JWT login, token refresh, logout, and self-profile management"},
         {"name": "Admins", "description": "Owner and admin team management"},
         {"name": "Hotel", "description": "Singleton villa profile and social links"},
-        {"name": "Rooms", "description": "Room inventory, images, and open/paused availability"},
-        {"name": "Bookings", "description": "Manual and WhatsApp bookings with double-booking prevention"},
-        {"name": "Dashboard", "description": "KPI metrics and recent activity"},
-        {"name": "WhatsApp", "description": "Meta Cloud API webhook, contacts, messages, and templates"},
+        {"name": "Rooms", "description": "Room inventory, multi-photo gallery, active stay stats, and open/paused availability"},
+        {"name": "Bookings", "description": "Manual & WhatsApp bookings, double-booking locks, calendar occupancy matrix, active stays, and booking notifications"},
+        {"name": "Dashboard", "description": "Cached KPI metrics, revenue/occupancy analytics reports, and CSV exports"},
+        {"name": "WhatsApp", "description": "Meta Cloud API webhook, contacts, incoming feed, unread counters, template messaging, and chat/AI memory reset"},
     ],
 }
 
