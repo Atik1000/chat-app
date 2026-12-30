@@ -233,10 +233,11 @@ class AdminSendWhatsAppView(APIView):
             )
 
         try:
-            media_url = save_whatsapp_media(media, media_type)
+            filename = save_whatsapp_media(media, media_type)
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
+        media_url = f"{settings.PUBLIC_BASE_URL}{settings.MEDIA_URL}whatsapp_media/{filename}"
         text_payload, media_payload = create_media_payload(wp_number, media_type, media_url, caption=message)
         if text_payload:
             send_whatsapp_message(text_payload, headers, url)
