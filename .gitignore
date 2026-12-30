@@ -75,3 +75,6 @@ docker-compose.override.yml
 
 # Local AI tool settings
 .claude/settings.local.json
+
+# Server address for deploy.sh
+deploy.env
