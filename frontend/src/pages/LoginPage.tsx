@@ -33,8 +33,12 @@ export function LoginPage() {
       {/* Editorial botanical panel */}
       <div className="relative hidden lg:col-span-6 lg:flex flex-col justify-between bg-[var(--color-brand)] p-12 text-white overflow-hidden">
         <div
-          className="absolute inset-0 opacity-20 bg-cover bg-center"
+          className="absolute inset-0 opacity-45 bg-cover bg-center"
           style={{ backgroundImage: "url('/static/villa_pictures/a1.webp')" }}
+          aria-hidden="true"
+        />
+        <div
+          className="absolute inset-0 bg-gradient-to-t from-[var(--color-brand)]/90 via-[var(--color-brand)]/55 to-[var(--color-brand)]/65"
           aria-hidden="true"
         />
         <div className="relative z-10 flex items-center gap-3">

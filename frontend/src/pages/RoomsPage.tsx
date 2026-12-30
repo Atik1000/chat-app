@@ -148,17 +148,34 @@ export function RoomsPage() {
               {rooms.map((room) => (
                 <tr key={room.id} className="hover:bg-[var(--color-canvas)]/50">
                   <td className="px-6 py-4">
-                    <Link
-                      to={`/rooms/${room.id}`}
-                      className="font-medium text-[var(--color-ink)] hover:text-[var(--color-brand)] hover:underline"
-                    >
-                      {room.room_name}
-                    </Link>
-                    {room.description && (
-                      <div className="mt-0.5 max-w-xs truncate text-xs text-[var(--color-ink-muted)]">
-                        {room.description}
+                    <div className="flex items-center gap-3">
+                      {room.images?.[0] ? (
+                        <Link to={`/rooms/${room.id}`} className="shrink-0">
+                          <img
+                            src={room.images[0]}
+                            alt={room.room_name}
+                            className="h-11 w-14 rounded-lg object-cover border border-[var(--color-border)] bg-[var(--color-canvas)]"
+                          />
+                        </Link>
+                      ) : (
+                        <div className="flex h-11 w-14 shrink-0 items-center justify-center rounded-lg border border-dashed border-[var(--color-border)] bg-[var(--color-canvas)] text-[10px] text-[var(--color-ink-muted)]">
+                          No photo
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <Link
+                          to={`/rooms/${room.id}`}
+                          className="font-medium text-[var(--color-ink)] hover:text-[var(--color-brand)] hover:underline"
+                        >
+                          {room.room_name}
+                        </Link>
+                        {room.description && (
+                          <div className="mt-0.5 max-w-xs truncate text-xs text-[var(--color-ink-muted)]">
+                            {room.description}
+                          </div>
+                        )}
                       </div>
-                    )}
+                    </div>
                   </td>
                   <td className="px-6 py-4 text-[var(--color-ink-muted)]">{floorLabel(room.floor)}</td>
                   <td className="px-6 py-4 tabular-nums font-medium text-[var(--color-ink)]">

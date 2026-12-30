@@ -14,6 +14,7 @@ DEFAULT_ROOMS = [
         "description": "Ground-floor suite with garden access and smart-home lighting.",
         "price_per_night": Decimal("120.00"),
         "max_guests": 2,
+        "images": ["/static/villa_pictures/a2.webp", "/static/villa_pictures/a1.webp"],
     },
     {
         "room_name": "Ginger",
@@ -21,6 +22,7 @@ DEFAULT_ROOMS = [
         "description": "Warm, serene ground-floor room close to the village lounge.",
         "price_per_night": Decimal("120.00"),
         "max_guests": 2,
+        "images": ["/static/villa_pictures/a3.webp", "/static/villa_pictures/a1.webp"],
     },
     {
         "room_name": "Lemongrass",
@@ -28,6 +30,7 @@ DEFAULT_ROOMS = [
         "description": "Spacious ground-floor suite steps from the dining hall.",
         "price_per_night": Decimal("135.00"),
         "max_guests": 3,
+        "images": ["/static/villa_pictures/a4.webp", "/static/villa_pictures/a2.webp"],
     },
     {
         "room_name": "Lavender",
@@ -35,6 +38,7 @@ DEFAULT_ROOMS = [
         "description": "Elevated first-floor suite with tranquil views and workspace.",
         "price_per_night": Decimal("150.00"),
         "max_guests": 2,
+        "images": ["/static/villa_pictures/a6.webp", "/static/villa_pictures/a1.webp"],
     },
     {
         "room_name": "Mint",
@@ -42,6 +46,7 @@ DEFAULT_ROOMS = [
         "description": "Bright first-floor room with contemporary finishes and smart controls.",
         "price_per_night": Decimal("150.00"),
         "max_guests": 2,
+        "images": ["/static/villa_pictures/a7.webp", "/static/villa_pictures/a3.webp"],
     },
     {
         "room_name": "Rosemary",
@@ -49,6 +54,7 @@ DEFAULT_ROOMS = [
         "description": "Signature first-floor suite ideal for extended villa stays.",
         "price_per_night": Decimal("165.00"),
         "max_guests": 3,
+        "images": ["/static/villa_pictures/a8.webp", "/static/villa_pictures/a1.webp"],
     },
 ]
 
@@ -88,7 +94,7 @@ class Command(BaseCommand):
                     "max_guests": data["max_guests"],
                     "is_bookable": True,
                     "is_active": True,
-                    "images": [],
+                    "images": data.get("images", []),
                 },
             )
             status_label = "Created" if created else "Already exists"
